@@ -6,6 +6,34 @@ window.AttendanceAPI = (() => {
   const LS_URL_KEY = 'absensi_gas_url';
   const LS_DEMO_ATTENDANCE_KEY = 'absensi_demo_records';
   const LS_CACHED_MEMBERS_KEY = 'absensi_cached_members';
+  const SS_TOKEN_KEY = 'absensi_auth_token';
+
+  function getAuthToken() {
+    return sessionStorage.getItem(SS_TOKEN_KEY) || '';
+  }
+
+  function setAuthToken(token) {
+    if (token) {
+      sessionStorage.setItem(SS_TOKEN_KEY, token);
+    } else {
+      sessionStorage.removeItem(SS_TOKEN_KEY);
+    }
+  }
+
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 25000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error('Koneksi timeout (lebih dari 25 detik). Periksa jaringan Anda.');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   function getScriptUrl() {
     const saved = localStorage.getItem(LS_URL_KEY);
@@ -132,14 +160,56 @@ window.AttendanceAPI = (() => {
     return { ok: true, updated, record: fullRecord, demo: true };
   }
 
-  async function fetchAllData() {
+  async function login(username, password) {
+    const scriptUrl = getScriptUrl();
+    if (!scriptUrl) {
+      throw new Error('URL Google Apps Script belum diatur.');
+    }
+    const res = await fetchWithTimeout(scriptUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'login', username, password })
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status} saat login`);
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'Username atau password salah.');
+    setAuthToken(data.token);
+    return data.user;
+  }
+
+  async function logout() {
+    const token = getAuthToken();
+    const scriptUrl = getScriptUrl();
+    setAuthToken('');
+    if (scriptUrl && token) {
+      try {
+        await fetchWithTimeout(scriptUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'logout', token })
+        }, 5000);
+      } catch {
+        // Abaikan error network saat logout
+      }
+    }
+  }
+
+  async function fetchAllData(startDate = '', endDate = '') {
     const scriptUrl = getScriptUrl();
     if (scriptUrl) {
+      const token = getAuthToken();
+      const params = new URLSearchParams({ action: 'getAll', token });
+      if (startDate) params.set('startDate', startDate);
+      if (endDate) params.set('endDate', endDate);
       const sep = scriptUrl.includes('?') ? '&' : '?';
-      const res = await fetch(`${scriptUrl}${sep}action=getAll`);
+      const res = await fetchWithTimeout(`${scriptUrl}${sep}${params.toString()}`);
       if (!res.ok) throw new Error(`HTTP ${res.status} dari Google Apps Script`);
       const data = await res.json();
-      if (!data.ok) throw new Error(data.error || 'Apps Script mengembalikan error');
+      if (!data.ok) {
+        const err = new Error(data.error || 'Apps Script mengembalikan error');
+        err.unauthorized = Boolean(data.unauthorized);
+        throw err;
+      }
       if (Array.isArray(data.members) && data.members.length > 0) {
         localStorage.setItem(LS_CACHED_MEMBERS_KEY, JSON.stringify(data.members));
       }
@@ -175,17 +245,21 @@ window.AttendanceAPI = (() => {
       return saveDemoAttendance(payload);
     }
 
-    const res = await fetch(scriptUrl, {
+    const res = await fetchWithTimeout(scriptUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'text/plain;charset=utf-8'
       },
-      body: JSON.stringify(payload)
+      body: JSON.stringify({ ...payload, token: getAuthToken() })
     });
 
     if (!res.ok) throw new Error(`HTTP ${res.status} saat menyimpan ke Google Sheet`);
     const data = await res.json();
-    if (!data.ok) throw new Error(data.error || 'Gagal menyimpan data absensi');
+    if (!data.ok) {
+      const err = new Error(data.error || 'Gagal menyimpan data absensi');
+      err.unauthorized = Boolean(data.unauthorized);
+      throw err;
+    }
     return { ...data, demo: false };
   }
 
@@ -205,24 +279,32 @@ window.AttendanceAPI = (() => {
       };
     }
 
-    const res = await fetch(scriptUrl, {
+    const res = await fetchWithTimeout(scriptUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'text/plain;charset=utf-8'
       },
-      body: JSON.stringify({ records })
+      body: JSON.stringify({ token: getAuthToken(), records })
     });
 
     if (!res.ok) throw new Error(`HTTP ${res.status} saat menyimpan batch ke Google Sheet`);
     const data = await res.json();
-    if (!data.ok) throw new Error(data.error || 'Gagal menyimpan data absensi');
+    if (!data.ok) {
+      const err = new Error(data.error || 'Gagal menyimpan data absensi');
+      err.unauthorized = Boolean(data.unauthorized);
+      throw err;
+    }
     return { ...data, demo: false };
   }
 
   return {
     getScriptUrl,
     setScriptUrl,
+    getAuthToken,
+    setAuthToken,
     isLiveMode,
+    login,
+    logout,
     fetchAllData,
     submitAttendance,
     submitAttendanceBatch

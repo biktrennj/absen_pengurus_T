@@ -13,40 +13,62 @@
   <!-- Login Screen -->
   <div class="login-screen" id="login-screen">
     <div class="login-card">
-      <div class="login-brand">
-        <div class="brand-icon" aria-hidden="true">📋</div>
-        <div>
-          <h1 class="brand-title">Absensi Pengurus</h1>
-          <p class="brand-subtitle">Wilayah Syekh Jumadil Kubro (01)</p>
-        </div>
+      <div class="login-header">
+        <div class="login-emblem" aria-hidden="true">📋</div>
+        <h1 class="login-title">Absensi Pengurus</h1>
+        <p class="login-subtitle">Wilayah Syekh Jumadil Kubro (01)</p>
       </div>
 
-      <form id="login-form" autocomplete="on">
+      <form id="login-form" class="login-form" autocomplete="on">
         <div class="form-group">
           <label for="login-username">Username</label>
-          <input
-            type="text"
-            id="login-username"
-            class="input-control"
-            placeholder="Masukkan username..."
-            required
-            autocomplete="username"
-          />
+          <div class="input-icon-wrap">
+            <span class="input-icon" aria-hidden="true">👤</span>
+            <input
+              type="text"
+              id="login-username"
+              class="input-control input-with-icon"
+              placeholder="Masukkan username"
+              required
+              autocomplete="username"
+            />
+          </div>
         </div>
+
         <div class="form-group">
           <label for="login-password">Password</label>
-          <input
-            type="password"
-            id="login-password"
-            class="input-control"
-            placeholder="Masukkan password..."
-            required
-            autocomplete="current-password"
-          />
+          <div class="input-icon-wrap">
+            <span class="input-icon" aria-hidden="true">🔒</span>
+            <input
+              type="password"
+              id="login-password"
+              class="input-control input-with-icon input-with-toggle"
+              placeholder="Masukkan password"
+              required
+              autocomplete="current-password"
+            />
+            <button
+              type="button"
+              class="btn-eye"
+              id="btn-toggle-pwd"
+              title="Tampilkan / sembunyikan password"
+              aria-label="Tampilkan password"
+            >
+              👁️
+            </button>
+          </div>
         </div>
-        <p class="text-sm hidden" id="login-error" style="color: var(--danger); font-weight: 600; margin-bottom: 0.75rem;"></p>
-        <button type="submit" class="btn btn-primary btn-block">Masuk</button>
+
+        <div class="login-error hidden" id="login-error" role="alert"></div>
+
+        <button type="submit" class="btn btn-primary btn-block btn-login" id="btn-login-submit">
+          Masuk ke Aplikasi
+        </button>
       </form>
+
+      <div class="login-footer">
+        Sistem Kehadiran Harian • Terhubung Google Sheets
+      </div>
     </div>
   </div>
 

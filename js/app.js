@@ -8,7 +8,7 @@
  */
 
 (() => {
-  const { ACTIVITIES, STATUS_OPTIONS, USERS } = window.APP_CONFIG;
+  const { ACTIVITIES, STATUS_OPTIONS } = window.APP_CONFIG;
   const Sched = window.ScheduleHelper;
   const API = window.AttendanceAPI;
   const AUTH_SESSION_KEY = 'absensi_auth_user';
@@ -18,6 +18,8 @@
     mode: 'demo',
     members: [],
     attendance: [],
+    loadedStartDate: '',
+    lastClockMinute: -1,
     currentView: 'dashboard',
     adminMode: false,
     isSubmitting: false,
@@ -35,6 +37,8 @@
     loginUsername: document.getElementById('login-username'),
     loginPassword: document.getElementById('login-password'),
     loginError: document.getElementById('login-error'),
+    btnTogglePwd: document.getElementById('btn-toggle-pwd'),
+    btnLoginSubmit: document.getElementById('btn-login-submit'),
     appShell: document.getElementById('app-shell'),
     userBadge: document.getElementById('user-badge'),
     btnLogout: document.getElementById('btn-logout'),
@@ -140,6 +144,13 @@
     const todayStr = Sched.toDateString(now);
     el.liveDate.textContent = Sched.formatDateIndo(todayStr);
     el.liveClock.textContent = Sched.formatTimeNow(now);
+
+    const curMin = now.getHours() * 60 + now.getMinutes();
+    if (state.lastClockMinute !== -1 && curMin !== state.lastClockMinute && state.currentUser) {
+      if (state.currentView === 'dashboard') renderDashboard();
+      if (state.currentView === 'absensi') renderAbsensiView();
+    }
+    state.lastClockMinute = curMin;
   }
 
   function switchViewDirect(viewName) {
@@ -209,13 +220,32 @@
     el.demoBanner.classList.toggle('hidden', isLive);
   }
 
-  async function loadData(showFeedback = false) {
+  function getDefaultStartDate() {
+    const d = new Date();
+    d.setDate(d.getDate() - 45);
+    return Sched.toDateString(d);
+  }
+
+  function handleApiError(err, prefix = 'Gagal memuat data') {
+    if (err && err.unauthorized) {
+      API.setAuthToken('');
+      applyUserSession(null);
+      showToast('Sesi Anda telah berakhir. Silakan login kembali.', 'error');
+      return;
+    }
+    showToast(`${prefix}: ${err.message}`, 'error');
+  }
+
+  async function loadData(showFeedback = false, customStart = '', customEnd = '') {
     el.connLabel.textContent = 'Menyinkronkan...';
+    const startDate = customStart || getDefaultStartDate();
+    const endDate = customEnd || Sched.toDateString();
     try {
-      const result = await API.fetchAllData();
+      const result = await API.fetchAllData(startDate, endDate);
       state.mode = result.mode;
       state.members = result.members || [];
       state.attendance = result.attendance || [];
+      state.loadedStartDate = startDate;
       updateConnectionUi();
       renderDashboard();
       renderAbsensiView();
@@ -225,7 +255,7 @@
       }
     } catch (err) {
       updateConnectionUi();
-      showToast(`Gagal memuat data: ${err.message}`, 'error');
+      handleApiError(err, 'Gagal memuat data');
     }
   }
 
@@ -601,7 +631,7 @@
       // Sinkronkan ulang data terbaru dari server agar input user lain ikut terbaca (anti-bentrok)
       if (!res.demo) {
         try {
-          const fresh = await API.fetchAllData();
+          const fresh = await API.fetchAllData(state.loadedStartDate || getDefaultStartDate(), Sched.toDateString());
           state.attendance = fresh.attendance || state.attendance;
         } catch {
           // Abaikan jika refresh ringan gagal; data lokal sudah terupdate
@@ -613,7 +643,7 @@
       renderRekapView();
       return true;
     } catch (err) {
-      showToast(`Gagal menyimpan: ${err.message}`, 'error');
+      handleApiError(err, 'Gagal menyimpan');
       return false;
     } finally {
       state.isSubmitting = false;
@@ -625,8 +655,13 @@
   // VIEW 3: REKAPITULASI
   // ========================
   function getRekapFilteredData() {
-    const startDate = el.rekapStart.value || Sched.toDateString();
-    const endDate = el.rekapEnd.value || Sched.toDateString();
+    let startDate = el.rekapStart.value || Sched.toDateString();
+    let endDate = el.rekapEnd.value || Sched.toDateString();
+    if (startDate > endDate) {
+      const tmp = startDate;
+      startDate = endDate;
+      endDate = tmp;
+    }
     const activityFilter = el.rekapActivity.value || 'ALL';
     const search = (el.rekapSearch.value || '').trim().toLowerCase();
 
@@ -729,6 +764,14 @@
     }
   }
 
+  function sanitizeCsvCell(val) {
+    let s = String(val ?? '');
+    if (/^[=+\-@\t\r]/.test(s)) {
+      s = "'" + s;
+    }
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+
   function exportRekapCsv() {
     const { startDate, endDate, summaryRows } = getRekapFilteredData();
     const headers = ['NO', 'NIUP', 'NAMA', 'DAERAH', 'KAMAR', 'HADIR', 'IZIN', 'SAKIT', 'ALFA', 'SESI_WAJIB', 'PERSENTASE_HADIR'];
@@ -736,10 +779,10 @@
       headers.join(','),
       ...summaryRows.map(r => [
         r.no,
-        `"${String(r.niup).replace(/"/g, '""')}"`,
-        `"${String(r.nama).replace(/"/g, '""')}"`,
-        `"${String(r.daerah).replace(/"/g, '""')}"`,
-        `"${String(r.kamar).replace(/"/g, '""')}"`,
+        sanitizeCsvCell(r.niup),
+        sanitizeCsvCell(r.nama),
+        sanitizeCsvCell(r.daerah),
+        sanitizeCsvCell(r.kamar),
         r.hadir,
         r.izin,
         r.sakit,
@@ -837,24 +880,37 @@
     });
 
     // Login & Logout
-    el.loginForm.addEventListener('submit', e => {
+    el.btnTogglePwd.addEventListener('click', () => {
+      const isHidden = el.loginPassword.type === 'password';
+      el.loginPassword.type = isHidden ? 'text' : 'password';
+      el.btnTogglePwd.textContent = isHidden ? '🙈' : '👁️';
+    });
+
+    el.loginForm.addEventListener('submit', async e => {
       e.preventDefault();
       const uname = el.loginUsername.value.trim();
       const pwd = el.loginPassword.value;
-      const found = (USERS || []).find(u => u.username === uname && u.password === pwd);
-      if (!found) {
-        el.loginError.textContent = 'Username atau password salah.';
-        el.loginError.classList.remove('hidden');
-        return;
-      }
       el.loginError.classList.add('hidden');
-      applyUserSession({ username: found.username, role: found.role, label: found.label });
-      showToast(`Selamat datang, ${found.label}!`, 'success');
+      el.btnLoginSubmit.disabled = true;
+      el.btnLoginSubmit.textContent = 'Memverifikasi...';
+
+      try {
+        const user = await API.login(uname, pwd);
+        applyUserSession(user);
+        showToast(`Selamat datang, ${user.label}!`, 'success');
+      } catch (err) {
+        el.loginError.textContent = err.message || 'Username atau password salah.';
+        el.loginError.classList.remove('hidden');
+      } finally {
+        el.btnLoginSubmit.disabled = false;
+        el.btnLoginSubmit.textContent = 'Masuk ke Aplikasi';
+      }
     });
 
     el.btnLogout.addEventListener('click', () => {
-      runWithUnsavedGuard(() => {
+      runWithUnsavedGuard(async () => {
         state.draftChanges.clear();
+        await API.logout();
         applyUserSession(null);
         showToast('Anda telah keluar.', 'info');
       });
@@ -889,6 +945,10 @@
     });
 
     el.absensiDate.addEventListener('change', () => {
+      if (!el.absensiDate.value) {
+        el.absensiDate.value = state.prevDate || Sched.toDateString();
+        return;
+      }
       const nextDate = el.absensiDate.value;
       const prevDate = state.prevDate;
       runWithUnsavedGuard(
@@ -941,7 +1001,21 @@
 
     // Rekapitulasi
     [el.rekapStart, el.rekapEnd, el.rekapActivity].forEach(input => {
-      input.addEventListener('change', renderRekapView);
+      input.addEventListener('change', () => {
+        if (!el.rekapStart.value) el.rekapStart.value = Sched.toDateString();
+        if (!el.rekapEnd.value) el.rekapEnd.value = Sched.toDateString();
+        if (el.rekapStart.value > el.rekapEnd.value) {
+          showToast('Tanggal awal lebih besar dari tanggal akhir, rentang disesuaikan otomatis.', 'info');
+          const tmp = el.rekapStart.value;
+          el.rekapStart.value = el.rekapEnd.value;
+          el.rekapEnd.value = tmp;
+        }
+        if (state.loadedStartDate && el.rekapStart.value < state.loadedStartDate && API.isLiveMode()) {
+          loadData(false, el.rekapStart.value, el.rekapEnd.value);
+        } else {
+          renderRekapView();
+        }
+      });
     });
     el.rekapSearch.addEventListener('input', renderRekapView);
     el.btnExportCsv.addEventListener('click', exportRekapCsv);
@@ -977,7 +1051,7 @@
     let savedUser = null;
     try {
       const raw = sessionStorage.getItem(AUTH_SESSION_KEY);
-      if (raw) savedUser = JSON.parse(raw);
+      if (raw && API.getAuthToken()) savedUser = JSON.parse(raw);
     } catch {
       savedUser = null;
     }

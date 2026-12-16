@@ -16,7 +16,15 @@ window.ScheduleHelper = (() => {
     return `${y}-${m}-${d}`;
   }
 
+  function isValidDateStr(dateStr) {
+    return typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr);
+  }
+
   function parseLocalDate(dateStr) {
+    if (!isValidDateStr(dateStr)) {
+      const now = new Date();
+      return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    }
     const [y, m, d] = dateStr.split('-').map(Number);
     return new Date(y, m - 1, d);
   }
