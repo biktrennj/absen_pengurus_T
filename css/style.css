@@ -62,25 +62,25 @@ body {
 
 .login-card {
   width: 100%;
-  max-width: 440px;
+  max-width: 430px;
   margin: 0 auto;
   background: var(--surface);
   border-radius: 20px;
-  padding: 2.25rem 2rem 1.85rem;
+  padding: 2rem 1.85rem;
   box-shadow: 0 25px 60px rgba(2, 6, 23, 0.45);
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .login-header {
   text-align: center;
-  margin-bottom: 1.75rem;
+  margin-bottom: 1.5rem;
 }
 
 .login-emblem {
-  width: 56px;
-  height: 56px;
-  margin: 0 auto 0.9rem;
-  border-radius: 16px;
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 0.8rem;
+  border-radius: 14px;
   background: linear-gradient(135deg, #0f766e, #14b8a6);
   display: flex;
   align-items: center;
@@ -114,7 +114,7 @@ body {
 
 .input-icon {
   position: absolute;
-  left: 0.9rem;
+  left: 0.95rem;
   top: 50%;
   transform: translateY(-50%);
   display: flex;
@@ -125,16 +125,19 @@ body {
   z-index: 2;
 }
 
-.input-control.input-with-icon {
-  padding-left: 2.65rem;
-  padding-top: 0.72rem;
-  padding-bottom: 0.72rem;
+.login-card .input-control.input-with-icon {
+  padding: 0.68rem 1rem 0.68rem 2.75rem;
   border-radius: 10px;
   height: 44px;
 }
 
-.input-control.input-with-toggle {
+.login-card .input-control.input-with-toggle {
   padding-right: 2.85rem;
+}
+
+.login-card .input-control[readonly] {
+  background: var(--surface);
+  cursor: text;
 }
 
 .btn-eye {
@@ -176,16 +179,7 @@ body {
   padding: 0.78rem 1rem;
   font-size: 0.95rem;
   border-radius: 10px;
-  margin-top: 0.25rem;
-}
-
-.login-footer {
-  margin-top: 1.5rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--border);
-  text-align: center;
-  font-size: 0.78rem;
-  color: var(--text-muted);
+  margin-top: 0.35rem;
 }
 
 .user-pill {

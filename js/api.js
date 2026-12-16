@@ -172,7 +172,15 @@ window.AttendanceAPI = (() => {
     });
     if (!res.ok) throw new Error(`HTTP ${res.status} saat login`);
     const data = await res.json();
-    if (!data.ok) throw new Error(data.error || 'Username atau password salah.');
+    if (!data.ok) {
+      if (data.error && data.error.includes('Data tidak lengkap')) {
+        throw new Error('Google Apps Script masih versi lama. Perbarui Code.gs & buat New Version deployment.');
+      }
+      throw new Error(data.error || 'Username atau password salah.');
+    }
+    if (!data.token || !data.user) {
+      throw new Error('Respons login dari server tidak lengkap.');
+    }
     setAuthToken(data.token);
     return data.user;
   }

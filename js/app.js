@@ -904,8 +904,10 @@
         applyUserSession(user);
         showToast(`Selamat datang, ${user.label}!`, 'success');
       } catch (err) {
-        el.loginError.textContent = err.message || 'Username atau password salah.';
+        const msg = err.message || 'Username atau password salah.';
+        el.loginError.textContent = msg;
         el.loginError.classList.remove('hidden');
+        showToast(msg, 'error');
       } finally {
         el.btnLoginSubmit.disabled = false;
         el.btnLoginSubmit.textContent = 'Masuk ke Aplikasi';
