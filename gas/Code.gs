@@ -1,16 +1,16 @@
 /**
  * Google Apps Script Web App untuk Aplikasi Absensi Pengurus
  * -----------------------------------------------------------
- * Fitur Keamanan & Efisiensi:
- * - Autentikasi & Token Sesi di sisi server (CacheService 12 jam)
- * - Validasi role, status whitelist, jadwal & hari libur di sisi server
- * - Batch Upsert efisien (1x baca ID Map + 1x batch insert + dedupe)
- * - Filter rentang tanggal pada doGet agar query tetap ringan
- * - Sanitasi Formula Injection pada input keterangan
+ * Optimasi Performa Jangka Panjang & Keamanan:
+ * - Partisi tab bulanan (Absensi_YYYY_MM) agar jumlah baris per tab tetap kecil
+ * - CacheService untuk daftar pengurus (Sheet1) selama 10 menit
+ * - getValues() (jauh lebih cepat dari getDisplayValues())
+ * - Autentikasi token sesi (admin, operator/absensi, reader)
+ * - 1x round-trip: doPost langsung mengembalikan data terbaru tanggal terkait
  */
 
 const MASTER_SHEET_NAME = 'Sheet1';
-const ATTENDANCE_SHEET_NAME = 'Absensi';
+const LEGACY_ATTENDANCE_SHEET = 'Absensi';
 const ATTENDANCE_HEADERS = [
   'ID',
   'TANGGAL',
@@ -27,14 +27,15 @@ const ATTENDANCE_HEADERS = [
 
 const VALID_STATUSES = ['Hadir', 'Izin', 'Sakit', 'Alfa'];
 const TOKEN_TTL_SECONDS = 43200; // 12 jam
+const MEMBERS_CACHE_TTL = 600; // 10 menit
 
 // Kredensial disimpan di server-side Apps Script (tidak pernah terekspos ke GitHub Pages)
 const SERVER_USERS = [
   { username: 'admin', password: 'BikTren2026', role: 'admin', label: 'Admin' },
-  { username: 'absensi', password: 'absensi123', role: 'operator', label: 'Petugas Absensi' }
+  { username: 'absensi', password: 'absensi123', role: 'operator', label: 'Petugas Absensi' },
+  { username: 'reader', password: '123', role: 'reader', label: 'Reader (Hanya Lihat)' }
 ];
 
-// Jadwal kegiatan resmi untuk validasi server-side bagi user non-admin
 const SERVER_ACTIVITIES = {
   'Pembacaan Munjiat': { start: '04:00', end: '05:30', liburDays: [] },
   'Pengajian Kitab Sore': { start: '15:00', end: '17:00', liburDays: [2, 5] },
@@ -57,8 +58,8 @@ function doGet(e) {
     }
 
     const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const members = readMembers_(ss);
-    const attendance = readAttendance_(ss, params.startDate || '', params.endDate || '');
+    const members = readMembersCached_(ss);
+    const attendance = readAttendanceRange_(ss, params.startDate || '', params.endDate || '');
 
     return jsonResponse({
       ok: true,
@@ -78,7 +79,6 @@ function doPost(e) {
     const payload = JSON.parse(raw);
     const action = payload.action || 'save';
 
-    // 1. Endpoint Login (tidak memerlukan lock sheet)
     if (action === 'login') {
       const username = String(payload.username || '').trim();
       const password = String(payload.password || '');
@@ -92,7 +92,6 @@ function doPost(e) {
       return jsonResponse({ ok: true, token: token, user: sessionData });
     }
 
-    // 2. Endpoint Logout
     if (action === 'logout') {
       if (payload.token) {
         CacheService.getScriptCache().remove('sess_' + String(payload.token));
@@ -100,10 +99,13 @@ function doPost(e) {
       return jsonResponse({ ok: true });
     }
 
-    // 3. Verifikasi Token Sesi untuk aksi simpan absensi
     const session = verifyToken_(payload.token);
     if (!session) {
       return jsonResponse({ ok: false, unauthorized: true, error: 'Sesi telah berakhir. Silakan login ulang.' });
+    }
+
+    if (session.role === 'reader') {
+      return jsonResponse({ ok: false, error: 'Akses ditolak: akun Reader hanya memiliki izin lihat data.' });
     }
 
     const items = Array.isArray(payload.records) ? payload.records : [payload];
@@ -114,32 +116,16 @@ function doPost(e) {
     lock.waitLock(15000);
 
     const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const sheet = ensureAttendanceSheet_(ss);
     const tz = Session.getScriptTimeZone() || 'Asia/Jakarta';
     const now = new Date();
     const waktuInput = Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm:ss');
     const todayStr = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
-    const nowDay = Number(Utilities.formatDate(now, tz, 'u')) % 7; // 0=Minggu..6=Sabtu
+    const nowDay = Number(Utilities.formatDate(now, tz, 'u')) % 7;
     const nowMinutes = Number(Utilities.formatDate(now, tz, 'H')) * 60 + Number(Utilities.formatDate(now, tz, 'm'));
 
-    // Baca seluruh ID yang sudah ada dalam 1x query
-    const lastRow = sheet.getLastRow();
-    const idToRowMap = new Map();
-    if (lastRow > 1) {
-      const idValues = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
-      for (let i = 0; i < idValues.length; i++) {
-        const existingId = String(idValues[i][0]).trim();
-        if (existingId) {
-          idToRowMap.set(existingId, i + 2);
-        }
-      }
-    }
-
-    const newRows = [];
-    const newRowIdIndex = new Map();
-    const savedRecords = [];
-    let updatedCount = 0;
-    let insertedCount = 0;
+    // Kelompokkan item berdasarkan bulan (Absensi_YYYY_MM)
+    const groupedBySheet = new Map();
+    const touchedDates = new Set();
 
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
@@ -148,6 +134,9 @@ function doPost(e) {
       }
 
       const tanggal = String(item.tanggal).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) {
+        return jsonResponse({ ok: false, error: `Format tanggal tidak valid: ${tanggal}` });
+      }
       const niup = String(item.niup).trim();
       const kegiatan = String(item.kegiatan).trim();
       const status = String(item.status).trim();
@@ -161,7 +150,6 @@ function doPost(e) {
         return jsonResponse({ ok: false, error: `Kegiatan tidak dikenali: ${kegiatan}` });
       }
 
-      // Validasi ketat untuk role non-admin
       const isOverride = Boolean(item.modeOverride);
       if (session.role !== 'admin') {
         if (isOverride) {
@@ -180,55 +168,101 @@ function doPost(e) {
         }
       }
 
-      const id = `${tanggal}_${kegiatan}_${niup}`;
-      const safeNote = sanitizeCell_(String(item.keterangan || '').trim().slice(0, 200));
-
-      const rowValues = [
-        id,
+      const sheetName = getMonthSheetName_(tanggal);
+      if (!groupedBySheet.has(sheetName)) {
+        groupedBySheet.set(sheetName, []);
+      }
+      groupedBySheet.get(sheetName).push({
         tanggal,
-        waktuInput,
         niup,
-        sanitizeCell_(String(item.nama || '').trim()),
-        sanitizeCell_(String(item.daerah || '').trim()),
-        sanitizeCell_(String(item.kamar || '').trim()),
         kegiatan,
         status,
-        safeNote,
-        (session.role === 'admin' && isOverride) ? 'YA' : 'TIDAK'
-      ];
+        nama: sanitizeCell_(String(item.nama || '').trim()),
+        daerah: sanitizeCell_(String(item.daerah || '').trim()),
+        kamar: sanitizeCell_(String(item.kamar || '').trim()),
+        keterangan: sanitizeCell_(String(item.keterangan || '').trim().slice(0, 200)),
+        modeOverride: (session.role === 'admin' && isOverride) ? 'YA' : 'TIDAK'
+      });
+      touchedDates.add(tanggal);
+    }
 
-      if (idToRowMap.has(id)) {
-        const rowNum = idToRowMap.get(id);
-        sheet.getRange(rowNum, 1, 1, ATTENDANCE_HEADERS.length).setValues([rowValues]);
-        updatedCount++;
-      } else if (newRowIdIndex.has(id)) {
-        // Dedupe jika ada ID kembar dalam batch yang sama
-        newRows[newRowIdIndex.get(id)] = rowValues;
-      } else {
-        newRowIdIndex.set(id, newRows.length);
-        newRows.push(rowValues);
-        insertedCount++;
+    const savedRecords = [];
+    let updatedCount = 0;
+    let insertedCount = 0;
+
+    groupedBySheet.forEach((groupItems, sheetName) => {
+      const sheet = ensureSheetWithHeaders_(ss, sheetName);
+      const lastRow = sheet.getLastRow();
+      const idToRowMap = new Map();
+
+      if (lastRow > 1) {
+        const idValues = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+        for (let r = 0; r < idValues.length; r++) {
+          const existingId = String(idValues[r][0]).trim();
+          if (existingId) {
+            idToRowMap.set(existingId, r + 2);
+          }
+        }
       }
 
-      savedRecords.push({
-        id: rowValues[0],
-        tanggal: rowValues[1],
-        waktuInput: rowValues[2],
-        niup: rowValues[3],
-        nama: rowValues[4],
-        daerah: rowValues[5],
-        kamar: rowValues[6],
-        kegiatan: rowValues[7],
-        status: rowValues[8],
-        keterangan: rowValues[9],
-        modeOverride: rowValues[10] === 'YA'
-      });
-    }
+      const newRows = [];
+      const newRowIdIndex = new Map();
 
-    if (newRows.length > 0) {
-      const insertStartRow = lastRow < 1 ? 2 : lastRow + 1;
-      sheet.getRange(insertStartRow, 1, newRows.length, ATTENDANCE_HEADERS.length).setValues(newRows);
-    }
+      for (let i = 0; i < groupItems.length; i++) {
+        const g = groupItems[i];
+        const id = `${g.tanggal}_${g.kegiatan}_${g.niup}`;
+        const rowValues = [
+          id,
+          "'" + g.tanggal, // Simpan sebagai teks agar Google Sheet tidak mengubah jadi Date object
+          "'" + waktuInput,
+          "'" + g.niup,
+          g.nama,
+          g.daerah,
+          g.kamar,
+          g.kegiatan,
+          g.status,
+          g.keterangan,
+          g.modeOverride
+        ];
+
+        if (idToRowMap.has(id)) {
+          const rowNum = idToRowMap.get(id);
+          sheet.getRange(rowNum, 1, 1, ATTENDANCE_HEADERS.length).setValues([rowValues]);
+          updatedCount++;
+        } else if (newRowIdIndex.has(id)) {
+          newRows[newRowIdIndex.get(id)] = rowValues;
+        } else {
+          newRowIdIndex.set(id, newRows.length);
+          newRows.push(rowValues);
+          insertedCount++;
+        }
+
+        savedRecords.push({
+          id: id,
+          tanggal: g.tanggal,
+          waktuInput: waktuInput,
+          niup: g.niup,
+          nama: g.nama,
+          daerah: g.daerah,
+          kamar: g.kamar,
+          kegiatan: g.kegiatan,
+          status: g.status,
+          keterangan: g.keterangan,
+          modeOverride: g.modeOverride === 'YA'
+        });
+      }
+
+      if (newRows.length > 0) {
+        const insertStartRow = lastRow < 1 ? 2 : lastRow + 1;
+        sheet.getRange(insertStartRow, 1, newRows.length, ATTENDANCE_HEADERS.length).setValues(newRows);
+      }
+    });
+
+    // Kembalikan juga data terbaru untuk tanggal yang disentuh (1x round-trip, anti-bentrok)
+    const dateList = Array.from(touchedDates).sort();
+    const latestDateRecords = dateList.length > 0
+      ? readAttendanceRange_(ss, dateList[0], dateList[dateList.length - 1])
+      : [];
 
     return jsonResponse({
       ok: true,
@@ -236,6 +270,7 @@ function doPost(e) {
       updatedCount: updatedCount,
       insertedCount: insertedCount,
       records: savedRecords,
+      latestDateRecords: latestDateRecords,
       serverTime: new Date().toISOString()
     });
   } catch (err) {
@@ -243,6 +278,43 @@ function doPost(e) {
   } finally {
     try { lock.releaseLock(); } catch (e) {}
   }
+}
+
+function getMonthSheetName_(dateStr) {
+  return `Absensi_${dateStr.slice(0, 4)}_${dateStr.slice(5, 7)}`;
+}
+
+function enumerateMonthSheetNames_(ss, startDate, endDate) {
+  const hasStart = /^\d{4}-\d{2}-\d{2}$/.test(startDate);
+  const hasEnd = /^\d{4}-\d{2}-\d{2}$/.test(endDate);
+
+  if (!hasStart || !hasEnd) {
+    return ss.getSheets()
+      .map(s => s.getName())
+      .filter(name => name === LEGACY_ATTENDANCE_SHEET || /^Absensi_\d{4}_\d{2}$/.test(name));
+  }
+
+  const names = [];
+  let y = Number(startDate.slice(0, 4));
+  let m = Number(startDate.slice(5, 7));
+  const endY = Number(endDate.slice(0, 4));
+  const endM = Number(endDate.slice(5, 7));
+  let guard = 0;
+
+  while ((y < endY || (y === endY && m <= endM)) && guard < 120) {
+    names.push(`Absensi_${y}_${String(m).padStart(2, '0')}`);
+    m++;
+    if (m > 12) {
+      m = 1;
+      y++;
+    }
+    guard++;
+  }
+
+  if (ss.getSheetByName(LEGACY_ATTENDANCE_SHEET)) {
+    names.push(LEGACY_ATTENDANCE_SHEET);
+  }
+  return names;
 }
 
 function verifyToken_(token) {
@@ -270,11 +342,19 @@ function sanitizeCell_(str) {
   return str;
 }
 
-function readMembers_(ss) {
+function readMembersCached_(ss) {
+  const cache = CacheService.getScriptCache();
+  const cached = cache.get('master_members_v1');
+  if (cached) {
+    try {
+      return JSON.parse(cached);
+    } catch (e) {}
+  }
+
   const sheet = ss.getSheetByName(MASTER_SHEET_NAME) || ss.getSheets()[0];
   if (!sheet) return [];
 
-  const values = sheet.getDataRange().getDisplayValues();
+  const values = sheet.getDataRange().getValues();
   if (values.length < 2) return [];
 
   const headers = values[0].map(h => String(h).trim().toUpperCase());
@@ -301,13 +381,17 @@ function readMembers_(ss) {
       kamar: idxKamar !== -1 ? String(row[idxKamar]).trim() : ''
     });
   }
+
+  try {
+    cache.put('master_members_v1', JSON.stringify(members), MEMBERS_CACHE_TTL);
+  } catch (e) {}
   return members;
 }
 
-function ensureAttendanceSheet_(ss) {
-  let sheet = ss.getSheetByName(ATTENDANCE_SHEET_NAME);
+function ensureSheetWithHeaders_(ss, sheetName) {
+  let sheet = ss.getSheetByName(sheetName);
   if (!sheet) {
-    sheet = ss.insertSheet(ATTENDANCE_SHEET_NAME);
+    sheet = ss.insertSheet(sheetName);
     sheet.getRange(1, 1, 1, ATTENDANCE_HEADERS.length).setValues([ATTENDANCE_HEADERS]);
     sheet.getRange(1, 1, 1, ATTENDANCE_HEADERS.length).setFontWeight('bold');
     sheet.setFrozenRows(1);
@@ -315,36 +399,56 @@ function ensureAttendanceSheet_(ss) {
   return sheet;
 }
 
-function readAttendance_(ss, startDate, endDate) {
-  const sheet = ensureAttendanceSheet_(ss);
-  const values = sheet.getDataRange().getDisplayValues();
-  if (values.length < 2) return [];
+function formatSheetDateVal_(val, tz) {
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, tz, 'yyyy-MM-dd');
+  }
+  return String(val || '').trim();
+}
 
+function formatSheetDateTimeVal_(val, tz) {
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, tz, 'yyyy-MM-dd HH:mm:ss');
+  }
+  return String(val || '').trim();
+}
+
+function readAttendanceRange_(ss, startDate, endDate) {
   const hasStart = /^\d{4}-\d{2}-\d{2}$/.test(startDate);
   const hasEnd = /^\d{4}-\d{2}-\d{2}$/.test(endDate);
+  const tz = Session.getScriptTimeZone() || 'Asia/Jakarta';
 
+  const sheetNames = enumerateMonthSheetNames_(ss, startDate, endDate);
   const records = [];
-  for (let i = 1; i < values.length; i++) {
-    const r = values[i];
-    if (!r[0] && !r[3]) continue;
-    const tanggal = String(r[1]).trim();
-    if (hasStart && tanggal < startDate) continue;
-    if (hasEnd && tanggal > endDate) continue;
 
-    records.push({
-      id: String(r[0]).trim(),
-      tanggal: tanggal,
-      waktuInput: String(r[2]).trim(),
-      niup: String(r[3]).trim(),
-      nama: String(r[4]).trim(),
-      daerah: String(r[5]).trim(),
-      kamar: String(r[6]).trim(),
-      kegiatan: String(r[7]).trim(),
-      status: String(r[8]).trim(),
-      keterangan: String(r[9]).trim(),
-      modeOverride: String(r[10]).trim() === 'YA'
-    });
+  for (let s = 0; s < sheetNames.length; s++) {
+    const sheet = ss.getSheetByName(sheetNames[s]);
+    if (!sheet || sheet.getLastRow() < 2) continue;
+
+    const values = sheet.getDataRange().getValues();
+    for (let i = 1; i < values.length; i++) {
+      const r = values[i];
+      if (!r[0] && !r[3]) continue;
+      const tanggal = formatSheetDateVal_(r[1], tz);
+      if (hasStart && tanggal < startDate) continue;
+      if (hasEnd && tanggal > endDate) continue;
+
+      records.push({
+        id: String(r[0]).trim(),
+        tanggal: tanggal,
+        waktuInput: formatSheetDateTimeVal_(r[2], tz),
+        niup: String(r[3]).trim(),
+        nama: String(r[4]).trim(),
+        daerah: String(r[5]).trim(),
+        kamar: String(r[6]).trim(),
+        kegiatan: String(r[7]).trim(),
+        status: String(r[8]).trim(),
+        keterangan: String(r[9]).trim(),
+        modeOverride: String(r[10]).trim() === 'YA'
+      });
+    }
   }
+
   return records;
 }
 

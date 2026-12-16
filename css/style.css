@@ -918,6 +918,50 @@ body {
   font-size: 0.82rem;
 }
 
+/* Rekapitulasi Period Pills & Formula Box */
+.period-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 1rem;
+  padding-bottom: 0.85rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.period-btn {
+  background: var(--surface-alt);
+  border-color: var(--border);
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 0.4rem 0.9rem;
+}
+
+.period-btn:hover {
+  color: var(--text);
+  border-color: #94a3b8;
+}
+
+.period-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.formula-box {
+  margin-top: 0.35rem;
+  padding: 0.7rem 0.95rem;
+  border-radius: 8px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 0.83rem;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
 /* Modal */
 .modal-backdrop {
   position: fixed;

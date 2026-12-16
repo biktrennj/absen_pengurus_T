@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/style.css?v=3" />
+  <link rel="stylesheet" href="css/style.css?v=4" />
 </head>
 <body>
   <!-- Login Screen -->
@@ -276,12 +276,24 @@
         </div>
 
         <div class="card filter-card">
+          <div class="period-pills" role="group" aria-label="Pilih Periode Cepat">
+            <button type="button" class="btn btn-sm period-btn" data-period="today">Hari Ini</button>
+            <button type="button" class="btn btn-sm period-btn" data-period="week">Minggu Ini</button>
+            <button type="button" class="btn btn-sm period-btn active" data-period="month_current">Bulan Ini</button>
+            <button type="button" class="btn btn-sm period-btn" data-period="month_pick">Pilih Bulan</button>
+            <button type="button" class="btn btn-sm period-btn" data-period="custom">Rentang Tanggal</button>
+          </div>
+
           <div class="form-row-4">
-            <div class="form-group">
+            <div class="form-group hidden" id="rekap-month-group">
+              <label for="rekap-month">Pilih Bulan</label>
+              <input type="month" id="rekap-month" class="input-control" />
+            </div>
+            <div class="form-group" id="rekap-start-group">
               <label for="rekap-start">Dari Tanggal</label>
               <input type="date" id="rekap-start" class="input-control" />
             </div>
-            <div class="form-group">
+            <div class="form-group" id="rekap-end-group">
               <label for="rekap-end">Sampai Tanggal</label>
               <input type="date" id="rekap-end" class="input-control" />
             </div>
@@ -293,6 +305,10 @@
               <label for="rekap-search">Cari Pengurus</label>
               <input type="text" id="rekap-search" class="input-control" placeholder="Nama atau NIUP..." />
             </div>
+          </div>
+
+          <div class="formula-box" id="rekap-formula-box">
+            <!-- Diisi oleh JS -->
           </div>
         </div>
 
@@ -413,9 +429,9 @@
   <!-- Toast Notification -->
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="js/config.js?v=3"></script>
-  <script src="js/schedule.js?v=3"></script>
-  <script src="js/api.js?v=3"></script>
-  <script src="js/app.js?v=3"></script>
+  <script src="js/config.js?v=4"></script>
+  <script src="js/schedule.js?v=4"></script>
+  <script src="js/api.js?v=4"></script>
+  <script src="js/app.js?v=4"></script>
 </body>
 </html>

@@ -80,10 +80,16 @@
     absensiTbody: document.getElementById('absensi-tbody'),
 
     // Rekapitulasi
+    periodBtns: document.querySelectorAll('.period-btn'),
+    rekapMonthGroup: document.getElementById('rekap-month-group'),
+    rekapMonth: document.getElementById('rekap-month'),
+    rekapStartGroup: document.getElementById('rekap-start-group'),
+    rekapEndGroup: document.getElementById('rekap-end-group'),
     rekapStart: document.getElementById('rekap-start'),
     rekapEnd: document.getElementById('rekap-end'),
     rekapActivity: document.getElementById('rekap-activity'),
     rekapSearch: document.getElementById('rekap-search'),
+    rekapFormulaBox: document.getElementById('rekap-formula-box'),
     rekapSummaryMeta: document.getElementById('rekap-summary-meta'),
     rekapSummaryTbody: document.getElementById('rekap-summary-tbody'),
     rekapLogCount: document.getElementById('rekap-log-count'),
@@ -153,6 +159,10 @@
     state.lastClockMinute = curMin;
   }
 
+  function isReaderRole() {
+    return Boolean(state.currentUser && state.currentUser.role === 'reader');
+  }
+
   function switchViewDirect(viewName) {
     state.currentView = viewName;
     el.navBtns.forEach(btn => {
@@ -164,7 +174,9 @@
 
     if (viewName === 'dashboard') renderDashboard();
     if (viewName === 'absensi') renderAbsensiView();
-    if (viewName === 'rekap') renderRekapView();
+    if (viewName === 'rekap') {
+      ensureRekapRangeLoaded();
+    }
   }
 
   // Guard untuk aksi jika ada perubahan belum disimpan
@@ -208,9 +220,8 @@
       ...ACTIVITIES.map(act => `<option value="${escapeHtml(act.name)}">${escapeHtml(act.name)}</option>`)
     ].join('');
 
-    const firstDayOfMonth = `${todayStr.slice(0, 8)}01`;
-    el.rekapStart.value = firstDayOfMonth;
-    el.rekapEnd.value = todayStr;
+    el.rekapMonth.value = todayStr.slice(0, 7);
+    applyRekapPeriod('month_current', false);
   }
 
   function updateConnectionUi() {
@@ -222,8 +233,57 @@
 
   function getDefaultStartDate() {
     const d = new Date();
-    d.setDate(d.getDate() - 45);
+    d.setDate(d.getDate() - 6); // 7 hari terakhir agar load awal sangat cepat
     return Sched.toDateString(d);
+  }
+
+  function applyRekapPeriod(mode, shouldFetch = true) {
+    el.periodBtns.forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.period === mode);
+    });
+
+    const todayStr = Sched.toDateString();
+    const now = new Date();
+
+    el.rekapMonthGroup.classList.toggle('hidden', mode !== 'month_pick');
+    const showCustomDates = mode === 'custom';
+    el.rekapStartGroup.classList.toggle('hidden', !showCustomDates);
+    el.rekapEndGroup.classList.toggle('hidden', !showCustomDates);
+
+    if (mode === 'today') {
+      el.rekapStart.value = todayStr;
+      el.rekapEnd.value = todayStr;
+    } else if (mode === 'week') {
+      // Senin minggu ini s/d hari ini
+      const day = now.getDay();
+      const diffToMonday = day === 0 ? 6 : day - 1;
+      const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMonday);
+      el.rekapStart.value = Sched.toDateString(monday);
+      el.rekapEnd.value = todayStr;
+    } else if (mode === 'month_current') {
+      el.rekapStart.value = `${todayStr.slice(0, 8)}01`;
+      el.rekapEnd.value = todayStr;
+    } else if (mode === 'month_pick') {
+      const ym = el.rekapMonth.value || todayStr.slice(0, 7);
+      const [y, m] = ym.split('-').map(Number);
+      const lastDay = new Date(y, m, 0).getDate();
+      el.rekapStart.value = `${ym}-01`;
+      el.rekapEnd.value = `${ym}-${String(lastDay).padStart(2, '0')}`;
+    }
+
+    if (shouldFetch) {
+      ensureRekapRangeLoaded();
+    }
+  }
+
+  function ensureRekapRangeLoaded() {
+    const start = el.rekapStart.value || Sched.toDateString();
+    const end = el.rekapEnd.value || Sched.toDateString();
+    if (state.currentUser && API.isLiveMode() && (!state.loadedStartDate || start < state.loadedStartDate)) {
+      loadData(false, start, end);
+    } else {
+      renderRekapView();
+    }
   }
 
   function handleApiError(err, prefix = 'Gagal memuat data') {
@@ -298,11 +358,19 @@
       </div>
     `;
 
+    el.btnQuickAbsen.classList.toggle('hidden', false);
+    el.btnQuickAbsen.textContent = isReaderRole() ? '👁️ Lihat Absensi' : '+ Input Absensi Sekarang';
+
     el.dashboardActivities.innerHTML = ACTIVITIES.map(act => {
       const st = Sched.getActivityStatus(act, todayStr, now);
       const actRecords = todayRecords.filter(r => r.kegiatan === act.name);
       const total = state.members.length;
       const pct = total > 0 ? Math.round((actRecords.length / total) * 100) : 0;
+      const btnLabel = isReaderRole()
+        ? 'Lihat Detail'
+        : st.code === 'OPEN'
+          ? 'Input Absen Sekarang'
+          : 'Lihat / Input Susulan';
 
       return `
         <div class="activity-card ${st.code === 'OPEN' ? 'is-open' : ''}">
@@ -327,10 +395,10 @@
             </div>
             <button
               type="button"
-              class="btn btn-sm ${st.code === 'OPEN' ? 'btn-primary' : 'btn-secondary'} btn-block js-goto-absen"
+              class="btn btn-sm ${st.code === 'OPEN' && !isReaderRole() ? 'btn-primary' : 'btn-secondary'} btn-block js-goto-absen"
               data-activity-id="${escapeHtml(act.id)}"
             >
-              ${st.code === 'OPEN' ? 'Input Absen Sekarang' : 'Lihat / Input Susulan'}
+              ${btnLabel}
             </button>
           </div>
         </div>
@@ -432,9 +500,16 @@
     const act = getSelectedActivity();
     const dateStr = el.absensiDate.value || Sched.toDateString();
     const st = Sched.getActivityStatus(act, dateStr, new Date());
-    const unlocked = st.canInput || state.adminMode;
+    const readerOnly = isReaderRole();
+    const unlocked = !readerOnly && (st.canInput || state.adminMode);
 
-    if (st.canInput) {
+    el.btnMarkAllHadir.classList.toggle('hidden', readerOnly);
+    el.btnSaveBatch.classList.toggle('hidden', readerOnly);
+
+    if (readerOnly) {
+      el.absensiScheduleBanner.className = 'schedule-banner is-override';
+      el.absensiScheduleBanner.textContent = `👁️ Mode Hanya Lihat (Reader): Anda hanya dapat melihat data kehadiran (${st.label}).`;
+    } else if (st.canInput) {
       el.absensiScheduleBanner.className = 'schedule-banner is-open';
       el.absensiScheduleBanner.textContent = `✓ ${st.detail}`;
     } else if (state.adminMode) {
@@ -542,6 +617,7 @@
   }
 
   function handleMarkAllHadir() {
+    if (isReaderRole()) return;
     const act = getSelectedActivity();
     const dateStr = el.absensiDate.value || Sched.toDateString();
     const st = Sched.getActivityStatus(act, dateStr, new Date());
@@ -579,7 +655,7 @@
   }
 
   async function saveBatchChanges() {
-    if (state.isSubmitting || state.draftChanges.size === 0) return false;
+    if (isReaderRole() || state.isSubmitting || state.draftChanges.size === 0) return false;
 
     const act = getSelectedActivity();
     const dateStr = el.absensiDate.value || Sched.toDateString();
@@ -613,7 +689,11 @@
 
     try {
       const res = await API.submitAttendanceBatch(records);
-      (res.records || []).forEach(saved => {
+      const mergeList = Array.isArray(res.latestDateRecords) && res.latestDateRecords.length > 0
+        ? res.latestDateRecords
+        : (res.records || []);
+
+      mergeList.forEach(saved => {
         const idx = state.attendance.findIndex(r => r.id === saved.id);
         if (idx !== -1) {
           state.attendance[idx] = saved;
@@ -627,16 +707,6 @@
         `${res.savedCount || records.length} absensi berhasil disimpan${res.demo ? ' [Lokal]' : ' ke Google Sheet'}.`,
         'success'
       );
-
-      // Sinkronkan ulang data terbaru dari server agar input user lain ikut terbaca (anti-bentrok)
-      if (!res.demo) {
-        try {
-          const fresh = await API.fetchAllData(state.loadedStartDate || getDefaultStartDate(), Sched.toDateString());
-          state.attendance = fresh.attendance || state.attendance;
-        } catch {
-          // Abaikan jika refresh ringan gagal; data lokal sudah terupdate
-        }
-      }
 
       renderAbsensiView();
       renderDashboard();
@@ -665,7 +735,9 @@
     const activityFilter = el.rekapActivity.value || 'ALL';
     const search = (el.rekapSearch.value || '').trim().toLowerCase();
 
-    const dates = Sched.enumerateDates(startDate, endDate);
+    const todayStr = Sched.toDateString();
+    const effectiveEnd = endDate > todayStr ? todayStr : endDate;
+    const dates = startDate <= effectiveEnd ? Sched.enumerateDates(startDate, effectiveEnd) : [];
     const targetActivities = activityFilter === 'ALL'
       ? ACTIVITIES
       : ACTIVITIES.filter(a => a.name === activityFilter);
@@ -722,6 +794,20 @@
 
   function renderRekapView() {
     const { startDate, endDate, totalScheduledSessions, summaryRows, filteredLogs } = getRekapFilteredData();
+
+    const avgPct = summaryRows.length > 0
+      ? Math.round(summaryRows.reduce((sum, r) => sum + r.pct, 0) / summaryRows.length)
+      : 0;
+
+    el.rekapFormulaBox.innerHTML = `
+      <div>
+        <strong>Rumus:</strong> <code>% Hadir = (Jumlah Hadir ÷ Sesi Wajib) × 100%</code>
+        <span class="muted"> — Hanya menghitung sesi wajib (non-libur) s/d hari ini.</span>
+      </div>
+      <div>
+        Rata-rata Kehadiran: <span class="badge badge-hadir">${avgPct}%</span>
+      </div>
+    `;
 
     el.rekapSummaryMeta.textContent = `Periode ${startDate} s/d ${endDate} • ${totalScheduledSessions} sesi wajib`;
 
@@ -1006,7 +1092,15 @@
       }
     });
 
-    // Rekapitulasi
+    // Rekapitulasi Periode & Filter
+    el.periodBtns.forEach(btn => {
+      btn.addEventListener('click', () => applyRekapPeriod(btn.dataset.period, true));
+    });
+
+    el.rekapMonth.addEventListener('change', () => {
+      applyRekapPeriod('month_pick', true);
+    });
+
     [el.rekapStart, el.rekapEnd, el.rekapActivity].forEach(input => {
       input.addEventListener('change', () => {
         if (!el.rekapStart.value) el.rekapStart.value = Sched.toDateString();
@@ -1017,11 +1111,7 @@
           el.rekapStart.value = el.rekapEnd.value;
           el.rekapEnd.value = tmp;
         }
-        if (state.loadedStartDate && el.rekapStart.value < state.loadedStartDate && API.isLiveMode()) {
-          loadData(false, el.rekapStart.value, el.rekapEnd.value);
-        } else {
-          renderRekapView();
-        }
+        ensureRekapRangeLoaded();
       });
     });
     el.rekapSearch.addEventListener('input', renderRekapView);
