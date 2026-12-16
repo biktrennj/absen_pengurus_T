@@ -20,7 +20,6 @@
     currentView: 'dashboard',
     adminMode: false,
     isSubmitting: false,
-    activeBrush: null, // null | 'Hadir' | 'Sakit' | 'Izin' | 'Alfa'
     draftChanges: new Map(), // Map<niup, { status, keterangan }>
     prevActivityId: '',
     prevDate: '',
@@ -59,9 +58,6 @@
     absensiTableSearch: document.getElementById('absensi-table-search'),
     absensiScheduleBanner: document.getElementById('absensi-schedule-banner'),
     btnMarkAllHadir: document.getElementById('btn-mark-all-hadir'),
-    brushBtns: document.querySelectorAll('.btn-brush'),
-    brushHint: document.getElementById('brush-hint'),
-    brushHintLabel: document.getElementById('brush-hint-label'),
     absensiProgressBadge: document.getElementById('absensi-progress-badge'),
     absensiDirtyBadge: document.getElementById('absensi-dirty-badge'),
     btnSaveBatch: document.getElementById('btn-save-batch'),
@@ -362,24 +358,22 @@
     }
   }
 
-  function updateBrushUi(unlocked) {
-    if (!unlocked && state.activeBrush) {
-      state.activeBrush = null;
-    }
-    el.brushBtns.forEach(btn => {
-      btn.disabled = !unlocked;
-      btn.classList.toggle('active', btn.dataset.brush === state.activeBrush);
+  function updateMarkAllHadirBtn(unlocked, filteredMembers, savedMap) {
+    el.btnMarkAllHadir.disabled = !unlocked || filteredMembers.length === 0;
+    const allAreHadir = filteredMembers.length > 0 && filteredMembers.every(m => {
+      const niup = String(m.niup);
+      const draft = state.draftChanges.get(niup);
+      const saved = savedMap.get(niup);
+      const currentStatus = draft ? draft.status : (saved ? saved.status : '');
+      return currentStatus === 'Hadir';
     });
-    el.btnMarkAllHadir.disabled = !unlocked || state.members.length === 0;
 
-    if (state.activeBrush && unlocked) {
-      el.brushHint.classList.remove('hidden');
-      el.brushHintLabel.textContent = state.activeBrush;
-      el.absensiTable.classList.add('brush-active');
-    } else {
-      el.brushHint.classList.add('hidden');
-      el.absensiTable.classList.remove('brush-active');
-    }
+    el.btnMarkAllHadir.classList.toggle('is-cancel', allAreHadir);
+    el.btnMarkAllHadir.textContent = allAreHadir ? '✕ Batal Hadir' : '✓ Tandai Hadir';
+    el.btnMarkAllHadir.title = allAreHadir
+      ? 'Batalkan tanda Hadir untuk daftar pengurus ini'
+      : 'Tandai semua pengurus sebagai Hadir';
+    return allAreHadir;
   }
 
   function updateDirtyBar(unlocked, savedCount) {
@@ -418,8 +412,6 @@
       el.absensiScheduleBanner.textContent = `🔒 Tabel Terkunci (${st.label}): ${st.detail}`;
     }
 
-    updateBrushUi(unlocked);
-
     const savedMap = getSavedRecordMap(act.name, dateStr);
     updateDirtyBar(unlocked, savedMap.size);
 
@@ -432,6 +424,8 @@
         String(m.kamar || '').toLowerCase().includes(search)
       );
     });
+
+    updateMarkAllHadirBtn(unlocked, filteredMembers, savedMap);
 
     if (filteredMembers.length === 0) {
       el.absensiTbody.innerHTML = '<tr><td colspan="9" class="text-center muted">Tidak ada pengurus yang cocok.</td></tr>';
@@ -489,7 +483,7 @@
       `;
     }).join('');
 
-    // Bind row & button events
+    // Bind button events
     el.absensiTbody.querySelectorAll('.hsia-btn').forEach(btn => {
       btn.addEventListener('click', e => {
         e.stopPropagation();
@@ -497,16 +491,6 @@
         const niup = btn.dataset.niup;
         const status = btn.dataset.status;
         setDraftForMember(niup, status, undefined, savedMap);
-        renderAbsensiView();
-      });
-    });
-
-    el.absensiTbody.querySelectorAll('tr[data-row-niup]').forEach(tr => {
-      tr.addEventListener('click', e => {
-        if (!unlocked || !state.activeBrush) return;
-        if (e.target.closest('input')) return;
-        const niup = tr.dataset.rowNiup;
-        setDraftForMember(niup, state.activeBrush, undefined, savedMap);
         renderAbsensiView();
       });
     });
@@ -541,11 +525,24 @@
       );
     });
 
-    targetMembers.forEach(m => {
-      setDraftForMember(String(m.niup), 'Hadir', undefined, savedMap);
-    });
-    renderAbsensiView();
-    showToast(`${targetMembers.length} pengurus ditandai Hadir (klik Simpan Absensi untuk menyimpan).`, 'info');
+    const isCancelMode = el.btnMarkAllHadir.classList.contains('is-cancel');
+    if (isCancelMode) {
+      targetMembers.forEach(m => {
+        const niup = String(m.niup);
+        const draft = state.draftChanges.get(niup);
+        if (draft && draft.status === 'Hadir') {
+          state.draftChanges.delete(niup);
+        }
+      });
+      renderAbsensiView();
+      showToast('Tanda Hadir yang belum disimpan dibatalkan.', 'info');
+    } else {
+      targetMembers.forEach(m => {
+        setDraftForMember(String(m.niup), 'Hadir', undefined, savedMap);
+      });
+      renderAbsensiView();
+      showToast(`${targetMembers.length} pengurus ditandai Hadir (klik Simpan Absensi untuk menyimpan).`, 'info');
+    }
   }
 
   async function saveBatchChanges() {
@@ -795,7 +792,6 @@
         if (targetView === state.currentView) return;
         runWithUnsavedGuard(() => {
           state.draftChanges.clear();
-          state.activeBrush = null;
           switchViewDirect(targetView);
         });
       });
@@ -870,7 +866,6 @@
         () => {
           state.prevActivityId = nextAct;
           state.draftChanges.clear();
-          state.activeBrush = null;
           renderAbsensiView();
         },
         () => {
@@ -886,7 +881,6 @@
         () => {
           state.prevDate = nextDate;
           state.draftChanges.clear();
-          state.activeBrush = null;
           renderAbsensiView();
         },
         () => {
@@ -897,16 +891,8 @@
 
     el.absensiTableSearch.addEventListener('input', renderAbsensiView);
 
-    // Toolbar Aksi Cepat & Kuas
+    // Toolbar Aksi Cepat
     el.btnMarkAllHadir.addEventListener('click', handleMarkAllHadir);
-
-    el.brushBtns.forEach(btn => {
-      btn.addEventListener('click', () => {
-        const brush = btn.dataset.brush;
-        state.activeBrush = state.activeBrush === brush ? null : brush;
-        renderAbsensiView();
-      });
-    });
 
     el.btnSaveBatch.addEventListener('click', saveBatchChanges);
 

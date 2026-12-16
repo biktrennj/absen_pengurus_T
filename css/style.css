@@ -644,13 +644,6 @@ body {
   flex-wrap: wrap;
 }
 
-.toolbar-divider {
-  width: 1px;
-  height: 24px;
-  background: var(--border);
-  margin: 0 0.15rem;
-}
-
 .btn-hadir-all {
   background: var(--success-bg);
   color: var(--success);
@@ -661,52 +654,14 @@ body {
   background: #bbf7d0;
 }
 
-.btn-brush {
-  background: var(--surface-alt);
-  border-color: var(--border);
-  color: var(--text);
+.btn-hadir-all.is-cancel {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border-color: #fca5a5;
 }
 
-.btn-brush:hover:not(:disabled) {
-  background: #e2e8f0;
-}
-
-.btn-brush.active[data-brush="Hadir"] {
-  background: var(--success);
-  color: #fff;
-  border-color: var(--success);
-  box-shadow: 0 0 0 3px rgba(21, 128, 61, 0.2);
-}
-
-.btn-brush.active[data-brush="Sakit"] {
-  background: #d97706;
-  color: #fff;
-  border-color: #d97706;
-  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.2);
-}
-
-.btn-brush.active[data-brush="Izin"] {
-  background: var(--info);
-  color: #fff;
-  border-color: var(--info);
-  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.2);
-}
-
-.btn-brush.active[data-brush="Alfa"] {
-  background: var(--danger);
-  color: #fff;
-  border-color: var(--danger);
-  box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.2);
-}
-
-.brush-hint {
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  color: #1e3a8a;
-  padding: 0.6rem 0.9rem;
-  border-radius: 8px;
-  font-size: 0.84rem;
-  margin-bottom: 0.85rem;
+.btn-hadir-all.is-cancel:hover:not(:disabled) {
+  background: #fecaca;
 }
 
 /* Tables & H/S/I/A Controls */
