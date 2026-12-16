@@ -883,7 +883,12 @@
     el.btnTogglePwd.addEventListener('click', () => {
       const isHidden = el.loginPassword.type === 'password';
       el.loginPassword.type = isHidden ? 'text' : 'password';
-      el.btnTogglePwd.textContent = isHidden ? '🙈' : '👁️';
+      const eyeOpen = el.btnTogglePwd.querySelector('.eye-open');
+      const eyeClosed = el.btnTogglePwd.querySelector('.eye-closed');
+      if (eyeOpen && eyeClosed) {
+        eyeOpen.classList.toggle('hidden', isHidden);
+        eyeClosed.classList.toggle('hidden', !isHidden);
+      }
     });
 
     el.loginForm.addEventListener('submit', async e => {
