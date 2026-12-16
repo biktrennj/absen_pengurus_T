@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Absensi Pengurus — Sistem Kehadiran Harian</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">📋</div>
+          <div>
+            <h1 class="brand-title" id="app-title">Absensi Pengurus</h1>
+            <p class="brand-subtitle" id="app-subtitle">Wilayah Syekh Jumadil Kubro (01)</p>
+          </div>
+        </div>
+
+        <div class="topbar-meta">
+          <div class="clock-box">
+            <span class="clock-date" id="live-date">-</span>
+            <span class="clock-time" id="live-clock">--:--:--</span>
+          </div>
+          <button type="button" class="conn-pill" id="btn-open-settings" title="Pengaturan Koneksi Google Sheet">
+            <span class="conn-dot" id="conn-dot"></span>
+            <span id="conn-label">Memuat...</span>
+          </button>
+          <button type="button" class="btn btn-ghost btn-icon" id="btn-refresh" title="Muat ulang data dari Google Sheet">
+            ↻
+          </button>
+        </div>
+      </div>
+
+      <!-- Navigation Menu -->
+      <nav class="main-nav" aria-label="Menu Utama">
+        <button type="button" class="nav-btn active" data-view="dashboard">
+          <span>📊</span> Dashboard
+        </button>
+        <button type="button" class="nav-btn" data-view="absensi">
+          <span>✍️</span> Absensi
+        </button>
+        <button type="button" class="nav-btn" data-view="rekap">
+          <span>📑</span> Rekapitulasi
+        </button>
+      </nav>
+    </header>
+
+    <!-- Demo Mode Banner -->
+    <div class="demo-banner hidden" id="demo-banner">
+      <div>
+        <strong>Mode Preview / Lokal:</strong> URL Google Apps Script belum dipasang. Data pengurus dibaca dari Google Sheet, namun absensi tersimpan sementara di browser ini.
+      </div>
+      <button type="button" class="btn btn-sm btn-warning" id="btn-banner-setup">Hubungkan Sheet</button>
+    </div>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- VIEW 1: DASHBOARD -->
+      <section id="view-dashboard" class="view-section active">
+        <div class="section-header">
+          <div>
+            <h2>Dashboard Hari Ini</h2>
+            <p class="muted" id="dashboard-date-label">Ringkasan kegiatan dan kehadiran pengurus</p>
+          </div>
+          <button type="button" class="btn btn-primary" id="btn-quick-absen">
+            + Input Absensi Sekarang
+          </button>
+        </div>
+
+        <div class="kpi-grid" id="dashboard-kpis">
+          <!-- Diisi oleh JS -->
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Jadwal Kegiatan Harian</h3>
+            <span class="muted text-sm">Status otomatis menyesuaikan jam &amp; hari libur</span>
+          </div>
+          <div class="activity-grid" id="dashboard-activities">
+            <!-- Diisi oleh JS -->
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: ABSENSI -->
+      <section id="view-absensi" class="view-section">
+        <div class="section-header">
+          <div>
+            <h2>Input Absensi Pengurus</h2>
+            <p class="muted">Pilih kegiatan dan input kehadiran satu per satu</p>
+          </div>
+          <label class="admin-toggle" title="Aktifkan untuk input susulan di luar jam atau hari libur">
+            <input type="checkbox" id="toggle-admin-mode" />
+            <span class="toggle-slider"></span>
+            <span class="toggle-text">Mode Admin / Override</span>
+          </label>
+        </div>
+
+        <!-- Filter Kegiatan & Tanggal -->
+        <div class="card filter-card">
+          <div class="form-row-2">
+            <div class="form-group">
+              <label for="absensi-activity">Kegiatan</label>
+              <select id="absensi-activity" class="input-control"></select>
+            </div>
+            <div class="form-group">
+              <label for="absensi-date">Tanggal Absensi</label>
+              <input type="date" id="absensi-date" class="input-control" />
+            </div>
+          </div>
+
+          <div class="schedule-banner" id="absensi-schedule-banner">
+            <!-- Diisi oleh JS -->
+          </div>
+        </div>
+
+        <div class="absensi-layout">
+          <!-- Form Input Satu per Satu -->
+          <div class="card">
+            <div class="card-header">
+              <h3>Form Input Kehadiran</h3>
+              <span class="badge badge-neutral" id="form-lock-badge">Aktif</span>
+            </div>
+
+            <form id="absensi-form" autocomplete="off">
+              <div class="form-group">
+                <label for="member-search">Cari Nama / NIUP Pengurus</label>
+                <div class="searchable-select">
+                  <input
+                    type="text"
+                    id="member-search"
+                    class="input-control"
+                    placeholder="Ketik nama atau NIUP..."
+                  />
+                  <div class="search-dropdown hidden" id="member-dropdown"></div>
+                </div>
+                <select id="member-select" class="input-control mt-2" required>
+                  <option value="">-- Pilih Pengurus --</option>
+                </select>
+              </div>
+
+              <div class="selected-member-card hidden" id="selected-member-info">
+                <!-- Info Daerah & Kamar -->
+              </div>
+
+              <div class="form-group">
+                <label>Status Kehadiran</label>
+                <div class="status-pills" id="status-pills">
+                  <label class="status-pill pill-hadir">
+                    <input type="radio" name="status" value="Hadir" checked />
+                    <span>✓ Hadir</span>
+                  </label>
+                  <label class="status-pill pill-izin">
+                    <input type="radio" name="status" value="Izin" />
+                    <span>📝 Izin</span>
+                  </label>
+                  <label class="status-pill pill-sakit">
+                    <input type="radio" name="status" value="Sakit" />
+                    <span>🤒 Sakit</span>
+                  </label>
+                  <label class="status-pill pill-alfa">
+                    <input type="radio" name="status" value="Alfa" />
+                    <span>✕ Alfa</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="absensi-note">Keterangan (Opsional)</label>
+                <input
+                  type="text"
+                  id="absensi-note"
+                  class="input-control"
+                  placeholder="Contoh: Pulang kampung, sakit demam, tugas luar..."
+                />
+              </div>
+
+              <button type="submit" class="btn btn-primary btn-block" id="btn-submit-absen">
+                Simpan Absensi
+              </button>
+            </form>
+          </div>
+
+          <!-- Monitoring Daftar Pengurus Hari Ini -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Status Pengurus</h3>
+                <p class="muted text-sm" id="monitoring-subtitle">-</p>
+              </div>
+              <span class="badge badge-info" id="monitoring-count">0/0</span>
+            </div>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Nama / NIUP</th>
+                    <th>Kamar</th>
+                    <th>Status</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="monitoring-tbody">
+                  <!-- Diisi oleh JS -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: REKAPITULASI -->
+      <section id="view-rekap" class="view-section">
+        <div class="section-header">
+          <div>
+            <h2>Rekapitulasi Kehadiran</h2>
+            <p class="muted">Laporan persentase kehadiran dan riwayat absensi</p>
+          </div>
+          <button type="button" class="btn btn-secondary" id="btn-export-csv">
+            ⬇ Export CSV
+          </button>
+        </div>
+
+        <div class="card filter-card">
+          <div class="form-row-4">
+            <div class="form-group">
+              <label for="rekap-start">Dari Tanggal</label>
+              <input type="date" id="rekap-start" class="input-control" />
+            </div>
+            <div class="form-group">
+              <label for="rekap-end">Sampai Tanggal</label>
+              <input type="date" id="rekap-end" class="input-control" />
+            </div>
+            <div class="form-group">
+              <label for="rekap-activity">Filter Kegiatan</label>
+              <select id="rekap-activity" class="input-control"></select>
+            </div>
+            <div class="form-group">
+              <label for="rekap-search">Cari Pengurus</label>
+              <input type="text" id="rekap-search" class="input-control" placeholder="Nama atau NIUP..." />
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Rekap Per Pengurus</h3>
+            <span class="muted text-sm" id="rekap-summary-meta">-</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>No</th>
+                  <th>NIUP</th>
+                  <th>Nama</th>
+                  <th>Daerah / Kamar</th>
+                  <th class="text-center">Hadir</th>
+                  <th class="text-center">Izin</th>
+                  <th class="text-center">Sakit</th>
+                  <th class="text-center">Alfa</th>
+                  <th class="text-center">Sesi Wajib</th>
+                  <th class="text-center">% Hadir</th>
+                </tr>
+              </thead>
+              <tbody id="rekap-summary-tbody">
+                <!-- Diisi oleh JS -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Riwayat Input Absensi</h3>
+            <span class="muted text-sm" id="rekap-log-count">0 catatan</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Tanggal</th>
+                  <th>Waktu Input</th>
+                  <th>Nama</th>
+                  <th>Kegiatan</th>
+                  <th>Status</th>
+                  <th>Keterangan</th>
+                  <th>Mode</th>
+                </tr>
+              </thead>
+              <tbody id="rekap-log-tbody">
+                <!-- Diisi oleh JS -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-backdrop hidden" id="modal-settings">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Pengaturan Koneksi Google Sheet</h3>
+        <button type="button" class="btn btn-ghost btn-icon" id="btn-close-settings">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted text-sm">
+          Tempel URL <strong>Google Apps Script Web App</strong> Anda di bawah ini agar aplikasi dapat membaca &amp; menyimpan absensi langsung ke Google Sheet.
+        </p>
+        <div class="form-group mt-3">
+          <label for="input-gas-url">URL Google Apps Script (/exec)</label>
+          <input
+            type="url"
+            id="input-gas-url"
+            class="input-control"
+            placeholder="https://script.google.com/macros/s/....../exec"
+          />
+        </div>
+        <div class="sheet-link-box">
+          <span>Database Spreadsheet:</span>
+          <a
+            href="https://docs.google.com/spreadsheets/d/1yyeLUf-j72R0chww2HY8FqXTrqNMg0mp8RDfM_8ukzM/edit"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Buka Google Sheet ↗
+          </a>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" id="btn-reset-gas-url">Reset</button>
+        <button type="button" class="btn btn-primary" id="btn-save-gas-url">Simpan &amp; Hubungkan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="js/config.js"></script>
+  <script src="js/schedule.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
