@@ -189,11 +189,42 @@ window.AttendanceAPI = (() => {
     return { ...data, demo: false };
   }
 
+  async function submitAttendanceBatch(records) {
+    if (!Array.isArray(records) || records.length === 0) {
+      return { ok: true, savedCount: 0, records: [], demo: !getScriptUrl() };
+    }
+
+    const scriptUrl = getScriptUrl();
+    if (!scriptUrl) {
+      const savedRecords = records.map(r => saveDemoAttendance(r).record);
+      return {
+        ok: true,
+        savedCount: savedRecords.length,
+        records: savedRecords,
+        demo: true
+      };
+    }
+
+    const res = await fetch(scriptUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8'
+      },
+      body: JSON.stringify({ records })
+    });
+
+    if (!res.ok) throw new Error(`HTTP ${res.status} saat menyimpan batch ke Google Sheet`);
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'Gagal menyimpan data absensi');
+    return { ...data, demo: false };
+  }
+
   return {
     getScriptUrl,
     setScriptUrl,
     isLiveMode,
     fetchAllData,
-    submitAttendance
+    submitAttendance,
+    submitAttendanceBatch
   };
 })();

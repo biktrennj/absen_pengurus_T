@@ -15,10 +15,10 @@ Aplikasi absensi harian pengurus berbasis web statis yang langsung dapat di-depl
 
 1. **Dashboard**: Ringkasan statistik kehadiran hari ini dan status real-time 4 kegiatan (`Buka Sekarang`, `Belum Mulai`, `Sudah Tutup`, `Libur`).
 2. **Absensi**:
-   - Input satu per satu dengan pencarian Nama / NIUP.
-   - Otomatis terkunci di luar jam absen atau hari libur.
-   - Tersedia **Mode Admin / Override** untuk input susulan atau koreksi.
-   - Tabel monitoring status pengurus (sudah absen vs belum absen).
+   - Pola **tabel seluruh pengurus** dengan kolom **H, S, I, A**, tombol **Tandai Hadir**, dan tombol **Kuas (Hadir, S, I, A)**.
+   - Otomatis terkunci di luar jam absen atau hari libur; tersedia **Mode Admin / Override** (dilindungi password).
+   - Pop-up konfirmasi saat ada perubahan yang belum disimpan (**Simpan**, **Lanjutkan Tanpa Simpan**, **Batal**).
+   - Batch save efisien & anti-bentrok untuk input bersamaan oleh lebih dari 1 operator.
 3. **Rekapitulasi**: Filter rentang tanggal & kegiatan, persentase kehadiran per pengurus, riwayat input, serta **Export CSV**.
 
 ---

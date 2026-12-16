@@ -1,12 +1,10 @@
 /**
  * Google Apps Script Web App untuk Aplikasi Absensi Pengurus
  * -----------------------------------------------------------
- * Cara Pasang:
- * 1. Buka Google Sheet Anda -> Extensions -> Apps Script.
- * 2. Hapus kode bawaan, lalu tempel seluruh kode ini.
- * 3. Klik Deploy -> New deployment -> pilih tipe "Web app".
- * 4. Execute as: "Me" | Who has access: "Anyone".
- * 5. Klik Deploy, izinkan akses, lalu salin URL Web App ke js/config.js.
+ * Fitur:
+ * - Batch Upsert efisien (1x baca ID Map + 1x batch insert untuk baris baru)
+ * - LockService untuk mencegah race condition saat 2+ user input bersamaan
+ * - Kompatibel dengan single record maupun batch { records: [...] }
  */
 
 const MASTER_SHEET_NAME = 'Sheet1';
@@ -56,55 +54,75 @@ function doPost(e) {
     const raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
     const payload = JSON.parse(raw);
 
-    if (!payload.tanggal || !payload.niup || !payload.kegiatan || !payload.status) {
-      return jsonResponse({ ok: false, error: 'Data tidak lengkap (tanggal, niup, kegiatan, status wajib diisi).' });
+    // Mendukung batch { records: [...] } atau single object
+    const items = Array.isArray(payload.records) ? payload.records : [payload];
+    if (items.length === 0) {
+      return jsonResponse({ ok: false, error: 'Tidak ada data absensi untuk disimpan.' });
     }
 
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const sheet = ensureAttendanceSheet_(ss);
+    const waktuInput = Utilities.formatDate(
+      new Date(),
+      Session.getScriptTimeZone() || 'Asia/Jakarta',
+      'yyyy-MM-dd HH:mm:ss'
+    );
 
-    const tanggal = String(payload.tanggal).trim();
-    const niup = String(payload.niup).trim();
-    const kegiatan = String(payload.kegiatan).trim();
-    const waktuInput = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss');
-    const id = `${tanggal}_${kegiatan}_${niup}`;
-
-    const rowValues = [
-      id,
-      tanggal,
-      waktuInput,
-      niup,
-      String(payload.nama || '').trim(),
-      String(payload.daerah || '').trim(),
-      String(payload.kamar || '').trim(),
-      kegiatan,
-      String(payload.status).trim(),
-      String(payload.keterangan || '').trim(),
-      payload.modeOverride ? 'YA' : 'TIDAK'
-    ];
-
+    // Baca seluruh ID yang sudah ada dalam 1x query
     const lastRow = sheet.getLastRow();
-    let updated = false;
-
+    const idToRowMap = new Map();
     if (lastRow > 1) {
-      const ids = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
-      for (let i = 0; i < ids.length; i++) {
-        if (String(ids[i][0]).trim() === id) {
-          sheet.getRange(i + 2, 1, 1, ATTENDANCE_HEADERS.length).setValues([rowValues]);
-          updated = true;
-          break;
+      const idValues = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+      for (let i = 0; i < idValues.length; i++) {
+        const existingId = String(idValues[i][0]).trim();
+        if (existingId) {
+          idToRowMap.set(existingId, i + 2);
         }
       }
     }
 
-    if (!updated) {
-      sheet.appendRow(rowValues);
-    }
+    const newRows = [];
+    const savedRecords = [];
+    let updatedCount = 0;
+    let insertedCount = 0;
 
-    return jsonResponse({
-      ok: true,
-      updated: updated,
-      record: {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!item || !item.tanggal || !item.niup || !item.kegiatan || !item.status) {
+        continue;
+      }
+
+      const tanggal = String(item.tanggal).trim();
+      const niup = String(item.niup).trim();
+      const kegiatan = String(item.kegiatan).trim();
+      const id = `${tanggal}_${kegiatan}_${niup}`;
+
+      const rowValues = [
+        id,
+        tanggal,
+        waktuInput,
+        niup,
+        String(item.nama || '').trim(),
+        String(item.daerah || '').trim(),
+        String(item.kamar || '').trim(),
+        kegiatan,
+        String(item.status).trim(),
+        String(item.keterangan || '').trim(),
+        item.modeOverride ? 'YA' : 'TIDAK'
+      ];
+
+      if (idToRowMap.has(id)) {
+        const rowNum = idToRowMap.get(id);
+        sheet.getRange(rowNum, 1, 1, ATTENDANCE_HEADERS.length).setValues([rowValues]);
+        updatedCount++;
+      } else {
+        newRows.push(rowValues);
+        // Catat row mendatang agar duplikat di dalam batch yang sama tidak double insert
+        idToRowMap.set(id, lastRow + newRows.length);
+        insertedCount++;
+      }
+
+      savedRecords.push({
         id: rowValues[0],
         tanggal: rowValues[1],
         waktuInput: rowValues[2],
@@ -116,7 +134,22 @@ function doPost(e) {
         status: rowValues[8],
         keterangan: rowValues[9],
         modeOverride: rowValues[10] === 'YA'
-      }
+      });
+    }
+
+    // Batch insert 1x tulis untuk semua baris baru (sangat cepat)
+    if (newRows.length > 0) {
+      const insertStartRow = lastRow < 1 ? 2 : lastRow + 1;
+      sheet.getRange(insertStartRow, 1, newRows.length, ATTENDANCE_HEADERS.length).setValues(newRows);
+    }
+
+    return jsonResponse({
+      ok: true,
+      savedCount: savedRecords.length,
+      updatedCount: updatedCount,
+      insertedCount: insertedCount,
+      records: savedRecords,
+      serverTime: new Date().toISOString()
     });
   } catch (err) {
     return jsonResponse({ ok: false, error: err.message || String(err) });

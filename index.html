@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Absensi Pengurus — Sistem Kehadiran Harian</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -37,16 +37,19 @@
         </div>
       </div>
 
-      <!-- Navigation Menu -->
+      <!-- Navigation Menu (Topbar on Desktop, Fixed Bottom Bar on Mobile) -->
       <nav class="main-nav" aria-label="Menu Utama">
         <button type="button" class="nav-btn active" data-view="dashboard">
-          <span>📊</span> Dashboard
+          <span class="nav-icon">📊</span>
+          <span class="nav-text">Dashboard</span>
         </button>
         <button type="button" class="nav-btn" data-view="absensi">
-          <span>✍️</span> Absensi
+          <span class="nav-icon">✍️</span>
+          <span class="nav-text">Absensi</span>
         </button>
         <button type="button" class="nav-btn" data-view="rekap">
-          <span>📑</span> Rekapitulasi
+          <span class="nav-icon">📑</span>
+          <span class="nav-text">Rekapitulasi</span>
         </button>
       </nav>
     </header>
@@ -88,23 +91,23 @@
         </div>
       </section>
 
-      <!-- VIEW 2: ABSENSI -->
+      <!-- VIEW 2: ABSENSI (POLA TABEL H / S / I / A + KUAS) -->
       <section id="view-absensi" class="view-section">
         <div class="section-header">
           <div>
             <h2>Input Absensi Pengurus</h2>
-            <p class="muted">Pilih kegiatan dan input kehadiran satu per satu</p>
+            <p class="muted">Pilih status H / S / I / A pada tabel atau gunakan tombol Kuas untuk pengisian cepat</p>
           </div>
-          <label class="admin-toggle" title="Aktifkan untuk input susulan di luar jam atau hari libur">
+          <label class="admin-toggle" title="Aktifkan untuk input susulan di luar jam atau hari libur (perlu password)">
             <input type="checkbox" id="toggle-admin-mode" />
             <span class="toggle-slider"></span>
-            <span class="toggle-text">Mode Admin / Override</span>
+            <span class="toggle-text">🔒 Mode Admin / Override</span>
           </label>
         </div>
 
         <!-- Filter Kegiatan & Tanggal -->
         <div class="card filter-card">
-          <div class="form-row-2">
+          <div class="form-row-3">
             <div class="form-group">
               <label for="absensi-activity">Kegiatan</label>
               <select id="absensi-activity" class="input-control"></select>
@@ -113,6 +116,10 @@
               <label for="absensi-date">Tanggal Absensi</label>
               <input type="date" id="absensi-date" class="input-control" />
             </div>
+            <div class="form-group">
+              <label for="absensi-table-search">Filter Nama / Kamar</label>
+              <input type="text" id="absensi-table-search" class="input-control" placeholder="Cari pengurus di tabel..." />
+            </div>
           </div>
 
           <div class="schedule-banner" id="absensi-schedule-banner">
@@ -120,98 +127,60 @@
           </div>
         </div>
 
-        <div class="absensi-layout">
-          <!-- Form Input Satu per Satu -->
-          <div class="card">
-            <div class="card-header">
-              <h3>Form Input Kehadiran</h3>
-              <span class="badge badge-neutral" id="form-lock-badge">Aktif</span>
+        <!-- Tabel Input Absensi -->
+        <div class="card">
+          <div class="absensi-toolbar">
+            <div class="brush-group" role="toolbar" aria-label="Alat Bantu Input Cepat">
+              <button type="button" class="btn btn-sm btn-hadir-all" id="btn-mark-all-hadir" title="Tandai semua pengurus sebagai Hadir">
+                ✓ Tandai Hadir
+              </button>
+              <div class="toolbar-divider" aria-hidden="true"></div>
+              <button type="button" class="btn btn-sm btn-brush" data-brush="Hadir" id="btn-brush-Hadir" title="Aktifkan Kuas Hadir lalu klik baris di tabel">
+                🖌️ Kuas Hadir
+              </button>
+              <button type="button" class="btn btn-sm btn-brush" data-brush="Sakit" id="btn-brush-Sakit" title="Aktifkan Kuas Sakit lalu klik baris di tabel">
+                🖌️ Kuas S
+              </button>
+              <button type="button" class="btn btn-sm btn-brush" data-brush="Izin" id="btn-brush-Izin" title="Aktifkan Kuas Izin lalu klik baris di tabel">
+                🖌️ Kuas I
+              </button>
+              <button type="button" class="btn btn-sm btn-brush" data-brush="Alfa" id="btn-brush-Alfa" title="Aktifkan Kuas Alfa lalu klik baris di tabel">
+                🖌️ Kuas A
+              </button>
             </div>
 
-            <form id="absensi-form" autocomplete="off">
-              <div class="form-group">
-                <label for="member-search">Cari Nama / NIUP Pengurus</label>
-                <div class="searchable-select">
-                  <input
-                    type="text"
-                    id="member-search"
-                    class="input-control"
-                    placeholder="Ketik nama atau NIUP..."
-                  />
-                  <div class="search-dropdown hidden" id="member-dropdown"></div>
-                </div>
-                <select id="member-select" class="input-control mt-2" required>
-                  <option value="">-- Pilih Pengurus --</option>
-                </select>
-              </div>
-
-              <div class="selected-member-card hidden" id="selected-member-info">
-                <!-- Info Daerah & Kamar -->
-              </div>
-
-              <div class="form-group">
-                <label>Status Kehadiran</label>
-                <div class="status-pills" id="status-pills">
-                  <label class="status-pill pill-hadir">
-                    <input type="radio" name="status" value="Hadir" checked />
-                    <span>✓ Hadir</span>
-                  </label>
-                  <label class="status-pill pill-izin">
-                    <input type="radio" name="status" value="Izin" />
-                    <span>📝 Izin</span>
-                  </label>
-                  <label class="status-pill pill-sakit">
-                    <input type="radio" name="status" value="Sakit" />
-                    <span>🤒 Sakit</span>
-                  </label>
-                  <label class="status-pill pill-alfa">
-                    <input type="radio" name="status" value="Alfa" />
-                    <span>✕ Alfa</span>
-                  </label>
-                </div>
-              </div>
-
-              <div class="form-group">
-                <label for="absensi-note">Keterangan (Opsional)</label>
-                <input
-                  type="text"
-                  id="absensi-note"
-                  class="input-control"
-                  placeholder="Contoh: Pulang kampung, sakit demam, tugas luar..."
-                />
-              </div>
-
-              <button type="submit" class="btn btn-primary btn-block" id="btn-submit-absen">
-                Simpan Absensi
+            <div class="save-group">
+              <span class="badge badge-neutral" id="absensi-progress-badge">0/0 Tercatat</span>
+              <span class="badge badge-upcoming hidden" id="absensi-dirty-badge">0 belum disimpan</span>
+              <button type="button" class="btn btn-primary" id="btn-save-batch" disabled>
+                💾 Simpan Absensi
               </button>
-            </form>
+            </div>
           </div>
 
-          <!-- Monitoring Daftar Pengurus Hari Ini -->
-          <div class="card">
-            <div class="card-header">
-              <div>
-                <h3>Status Pengurus</h3>
-                <p class="muted text-sm" id="monitoring-subtitle">-</p>
-              </div>
-              <span class="badge badge-info" id="monitoring-count">0/0</span>
-            </div>
+          <div class="brush-hint hidden" id="brush-hint">
+            Mode Kuas aktif: <strong id="brush-hint-label">-</strong> — Klik baris pengurus mana saja untuk langsung mengisi status tersebut. Klik tombol kuas lagi untuk mematikan.
+          </div>
 
-            <div class="table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Nama / NIUP</th>
-                    <th>Kamar</th>
-                    <th>Status</th>
-                    <th>Aksi</th>
-                  </tr>
-                </thead>
-                <tbody id="monitoring-tbody">
-                  <!-- Diisi oleh JS -->
-                </tbody>
-              </table>
-            </div>
+          <div class="table-wrap absensi-table-wrap">
+            <table class="data-table absensi-table" id="absensi-table">
+              <thead>
+                <tr>
+                  <th style="width: 48px;">No</th>
+                  <th>Nama &amp; NIUP</th>
+                  <th>Kamar</th>
+                  <th class="text-center col-hsia">H</th>
+                  <th class="text-center col-hsia">S</th>
+                  <th class="text-center col-hsia">I</th>
+                  <th class="text-center col-hsia">A</th>
+                  <th>Keterangan</th>
+                  <th>Status DB</th>
+                </tr>
+              </thead>
+              <tbody id="absensi-tbody">
+                <!-- Diisi oleh JS -->
+              </tbody>
+            </table>
           </div>
         </div>
       </section>
@@ -303,6 +272,58 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- Modal Unsaved Changes Confirmation -->
+  <div class="modal-backdrop hidden" id="modal-unsaved">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>⚠️ Perubahan Belum Disimpan</h3>
+        <button type="button" class="btn btn-ghost btn-icon" id="btn-unsaved-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="unsaved-message">
+          Anda memiliki <strong id="unsaved-count">0</strong> perubahan absensi yang belum disimpan. Apa yang ingin Anda lakukan sebelum melanjutkan?
+        </p>
+      </div>
+      <div class="modal-footer modal-footer-wrap">
+        <button type="button" class="btn btn-ghost" id="btn-unsaved-cancel">Batal</button>
+        <button type="button" class="btn btn-secondary" id="btn-unsaved-discard">Lanjutkan Tanpa Simpan</button>
+        <button type="button" class="btn btn-primary" id="btn-unsaved-save">Simpan &amp; Lanjutkan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Password Mode Admin -->
+  <div class="modal-backdrop hidden" id="modal-admin-pass">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>🔐 Verifikasi Mode Admin</h3>
+        <button type="button" class="btn btn-ghost btn-icon" id="btn-admin-close">✕</button>
+      </div>
+      <form id="form-admin-pass">
+        <div class="modal-body">
+          <p class="muted text-sm">
+            Masukkan password Admin untuk membuka akses input susulan di luar jadwal atau hari libur.
+          </p>
+          <div class="form-group mt-3">
+            <label for="input-admin-password">Password Mode Admin</label>
+            <input
+              type="password"
+              id="input-admin-password"
+              class="input-control"
+              placeholder="Masukkan password..."
+              required
+            />
+          </div>
+          <p class="text-sm hidden" id="admin-pass-error" style="color: var(--danger); font-weight: 600;"></p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" id="btn-admin-cancel">Batal</button>
+          <button type="submit" class="btn btn-warning">Aktifkan Mode Admin</button>
+        </div>
+      </form>
+    </div>
   </div>
 
   <!-- Settings Modal -->

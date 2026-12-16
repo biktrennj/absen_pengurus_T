@@ -1,11 +1,17 @@
 /**
  * Controller Utama Aplikasi Absensi Pengurus
+ * - Pola input tabel seluruh pengurus (kolom H / S / I / A)
+ * - Tombol Tandai Hadir & Kuas (Hadir, S, I, A)
+ * - Konfirmasi Unsaved Changes (Simpan, Lanjutkan Tanpa Simpan, Batal)
+ * - Mode Admin dengan Password (BikTren2026)
+ * - Batch Save efisien & anti-bentrok multi-user
  */
 
 (() => {
-  const { ACTIVITIES, STATUS_OPTIONS } = window.APP_CONFIG;
+  const { ACTIVITIES, STATUS_OPTIONS, ADMIN_PASSWORD } = window.APP_CONFIG;
   const Sched = window.ScheduleHelper;
   const API = window.AttendanceAPI;
+  const ADMIN_SESSION_KEY = 'absensi_admin_unlocked';
 
   const state = {
     mode: 'demo',
@@ -13,7 +19,13 @@
     attendance: [],
     currentView: 'dashboard',
     adminMode: false,
-    isSubmitting: false
+    isSubmitting: false,
+    activeBrush: null, // null | 'Hadir' | 'Sakit' | 'Izin' | 'Alfa'
+    draftChanges: new Map(), // Map<niup, { status, keterangan }>
+    prevActivityId: '',
+    prevDate: '',
+    pendingAction: null,
+    pendingRevert: null
   };
 
   // DOM Elements
@@ -40,22 +52,21 @@
     dashboardKpis: document.getElementById('dashboard-kpis'),
     dashboardActivities: document.getElementById('dashboard-activities'),
 
-    // Absensi
+    // Absensi Tabel
     toggleAdminMode: document.getElementById('toggle-admin-mode'),
     absensiActivity: document.getElementById('absensi-activity'),
     absensiDate: document.getElementById('absensi-date'),
+    absensiTableSearch: document.getElementById('absensi-table-search'),
     absensiScheduleBanner: document.getElementById('absensi-schedule-banner'),
-    formLockBadge: document.getElementById('form-lock-badge'),
-    absensiForm: document.getElementById('absensi-form'),
-    memberSearch: document.getElementById('member-search'),
-    memberDropdown: document.getElementById('member-dropdown'),
-    memberSelect: document.getElementById('member-select'),
-    selectedMemberInfo: document.getElementById('selected-member-info'),
-    absensiNote: document.getElementById('absensi-note'),
-    btnSubmitAbsen: document.getElementById('btn-submit-absen'),
-    monitoringSubtitle: document.getElementById('monitoring-subtitle'),
-    monitoringCount: document.getElementById('monitoring-count'),
-    monitoringTbody: document.getElementById('monitoring-tbody'),
+    btnMarkAllHadir: document.getElementById('btn-mark-all-hadir'),
+    brushBtns: document.querySelectorAll('.btn-brush'),
+    brushHint: document.getElementById('brush-hint'),
+    brushHintLabel: document.getElementById('brush-hint-label'),
+    absensiProgressBadge: document.getElementById('absensi-progress-badge'),
+    absensiDirtyBadge: document.getElementById('absensi-dirty-badge'),
+    btnSaveBatch: document.getElementById('btn-save-batch'),
+    absensiTable: document.getElementById('absensi-table'),
+    absensiTbody: document.getElementById('absensi-tbody'),
 
     // Rekapitulasi
     rekapStart: document.getElementById('rekap-start'),
@@ -67,6 +78,22 @@
     rekapLogCount: document.getElementById('rekap-log-count'),
     rekapLogTbody: document.getElementById('rekap-log-tbody'),
     btnExportCsv: document.getElementById('btn-export-csv'),
+
+    // Modal Unsaved
+    modalUnsaved: document.getElementById('modal-unsaved'),
+    unsavedCount: document.getElementById('unsaved-count'),
+    btnUnsavedClose: document.getElementById('btn-unsaved-close'),
+    btnUnsavedCancel: document.getElementById('btn-unsaved-cancel'),
+    btnUnsavedDiscard: document.getElementById('btn-unsaved-discard'),
+    btnUnsavedSave: document.getElementById('btn-unsaved-save'),
+
+    // Modal Admin Password
+    modalAdminPass: document.getElementById('modal-admin-pass'),
+    formAdminPass: document.getElementById('form-admin-pass'),
+    inputAdminPassword: document.getElementById('input-admin-password'),
+    adminPassError: document.getElementById('admin-pass-error'),
+    btnAdminClose: document.getElementById('btn-admin-close'),
+    btnAdminCancel: document.getElementById('btn-admin-cancel'),
 
     // Modal Settings
     modalSettings: document.getElementById('modal-settings'),
@@ -116,7 +143,7 @@
     el.liveClock.textContent = Sched.formatTimeNow(now);
   }
 
-  function switchView(viewName) {
+  function switchViewDirect(viewName) {
     state.currentView = viewName;
     el.navBtns.forEach(btn => {
       btn.classList.toggle('active', btn.dataset.view === viewName);
@@ -130,6 +157,27 @@
     if (viewName === 'rekap') renderRekapView();
   }
 
+  // Guard untuk aksi jika ada perubahan belum disimpan
+  function runWithUnsavedGuard(actionFn, revertFn = null) {
+    if (state.draftChanges.size === 0) {
+      actionFn();
+      return;
+    }
+    state.pendingAction = actionFn;
+    state.pendingRevert = revertFn;
+    el.unsavedCount.textContent = String(state.draftChanges.size);
+    el.modalUnsaved.classList.remove('hidden');
+  }
+
+  function closeUnsavedModal(executeRevert = false) {
+    el.modalUnsaved.classList.add('hidden');
+    if (executeRevert && typeof state.pendingRevert === 'function') {
+      state.pendingRevert();
+    }
+    state.pendingAction = null;
+    state.pendingRevert = null;
+  }
+
   function populateSelectOptions() {
     el.absensiActivity.innerHTML = ACTIVITIES.map(
       act => `<option value="${escapeHtml(act.id)}">${escapeHtml(act.name)} (${act.startTime} - ${act.endTime})</option>`
@@ -139,9 +187,11 @@
     if (active) {
       el.absensiActivity.value = active.id;
     }
+    state.prevActivityId = el.absensiActivity.value;
 
     const todayStr = Sched.toDateString();
     el.absensiDate.value = todayStr;
+    state.prevDate = todayStr;
 
     el.rekapActivity.innerHTML = [
       '<option value="ALL">Semua Kegiatan</option>',
@@ -151,14 +201,6 @@
     const firstDayOfMonth = `${todayStr.slice(0, 8)}01`;
     el.rekapStart.value = firstDayOfMonth;
     el.rekapEnd.value = todayStr;
-  }
-
-  function populateMemberSelect() {
-    const options = ['<option value="">-- Pilih Pengurus --</option>'];
-    state.members.forEach(m => {
-      options.push(`<option value="${escapeHtml(m.niup)}">${escapeHtml(m.nama)} (${escapeHtml(m.niup)})</option>`);
-    });
-    el.memberSelect.innerHTML = options.join('');
   }
 
   function updateConnectionUi() {
@@ -176,12 +218,11 @@
       state.members = result.members || [];
       state.attendance = result.attendance || [];
       updateConnectionUi();
-      populateMemberSelect();
       renderDashboard();
       renderAbsensiView();
       renderRekapView();
       if (showFeedback) {
-        showToast(`Data berhasil dimuat (${state.members.length} pengurus).`, 'success');
+        showToast(`Data berhasil disinkronkan (${state.members.length} pengurus).`, 'success');
       }
     } catch (err) {
       updateConnectionUi();
@@ -269,19 +310,95 @@
 
     document.querySelectorAll('.js-goto-absen').forEach(btn => {
       btn.addEventListener('click', () => {
-        el.absensiActivity.value = btn.dataset.activityId;
-        el.absensiDate.value = Sched.toDateString();
-        switchView('absensi');
+        const targetActId = btn.dataset.activityId;
+        runWithUnsavedGuard(() => {
+          el.absensiActivity.value = targetActId;
+          el.absensiDate.value = Sched.toDateString();
+          state.prevActivityId = targetActId;
+          state.prevDate = el.absensiDate.value;
+          state.draftChanges.clear();
+          switchViewDirect('absensi');
+        });
       });
     });
   }
 
   // ========================
-  // VIEW 2: ABSENSI
+  // VIEW 2: ABSENSI TABEL H/S/I/A & KUAS
   // ========================
   function getSelectedActivity() {
     const id = el.absensiActivity.value;
     return ACTIVITIES.find(a => a.id === id) || ACTIVITIES[0];
+  }
+
+  function getSavedRecordMap(actName, dateStr) {
+    const map = new Map();
+    state.attendance
+      .filter(r => r.tanggal === dateStr && r.kegiatan === actName)
+      .forEach(r => map.set(String(r.niup), r));
+    return map;
+  }
+
+  function setDraftForMember(niup, status, keterangan, savedMap) {
+    const saved = savedMap.get(String(niup));
+    const savedStatus = saved ? saved.status : '';
+    const savedNote = saved ? (saved.keterangan || '') : '';
+
+    const finalStatus = status !== undefined ? status : (state.draftChanges.get(niup)?.status ?? savedStatus);
+    const finalNote = keterangan !== undefined ? keterangan : (state.draftChanges.get(niup)?.keterangan ?? savedNote);
+
+    if (!finalStatus && !finalNote) {
+      state.draftChanges.delete(niup);
+      return;
+    }
+
+    if (finalStatus === savedStatus && finalNote === savedNote) {
+      state.draftChanges.delete(niup);
+    } else {
+      state.draftChanges.set(niup, {
+        status: finalStatus || 'Hadir',
+        keterangan: finalNote
+      });
+    }
+  }
+
+  function updateBrushUi(unlocked) {
+    if (!unlocked && state.activeBrush) {
+      state.activeBrush = null;
+    }
+    el.brushBtns.forEach(btn => {
+      btn.disabled = !unlocked;
+      btn.classList.toggle('active', btn.dataset.brush === state.activeBrush);
+    });
+    el.btnMarkAllHadir.disabled = !unlocked || state.members.length === 0;
+
+    if (state.activeBrush && unlocked) {
+      el.brushHint.classList.remove('hidden');
+      el.brushHintLabel.textContent = state.activeBrush;
+      el.absensiTable.classList.add('brush-active');
+    } else {
+      el.brushHint.classList.add('hidden');
+      el.absensiTable.classList.remove('brush-active');
+    }
+  }
+
+  function updateDirtyBar(unlocked, savedCount) {
+    el.absensiProgressBadge.textContent = `${savedCount}/${state.members.length} Tercatat`;
+    const dirtyCount = state.draftChanges.size;
+
+    if (dirtyCount > 0) {
+      el.absensiDirtyBadge.classList.remove('hidden');
+      el.absensiDirtyBadge.textContent = `${dirtyCount} belum disimpan`;
+    } else {
+      el.absensiDirtyBadge.classList.add('hidden');
+    }
+
+    el.btnSaveBatch.disabled = !unlocked || dirtyCount === 0 || state.isSubmitting;
+    el.btnSaveBatch.textContent = state.isSubmitting
+      ? 'Menyimpan...'
+      : dirtyCount > 0
+        ? `💾 Simpan Absensi (${dirtyCount})`
+        : '💾 Simpan Absensi';
   }
 
   function renderAbsensiView() {
@@ -290,222 +407,216 @@
     const st = Sched.getActivityStatus(act, dateStr, new Date());
     const unlocked = st.canInput || state.adminMode;
 
-    // Schedule banner
     if (st.canInput) {
       el.absensiScheduleBanner.className = 'schedule-banner is-open';
       el.absensiScheduleBanner.textContent = `✓ ${st.detail}`;
-      el.formLockBadge.className = 'badge badge-open';
-      el.formLockBadge.textContent = 'Terbuka';
     } else if (state.adminMode) {
       el.absensiScheduleBanner.className = 'schedule-banner is-override';
       el.absensiScheduleBanner.textContent = `⚠ Mode Admin Aktif (Override): ${st.detail}`;
-      el.formLockBadge.className = 'badge badge-upcoming';
-      el.formLockBadge.textContent = 'Mode Admin';
     } else {
       el.absensiScheduleBanner.className = 'schedule-banner is-locked';
-      el.absensiScheduleBanner.textContent = `🔒 Form Terkunci (${st.label}): ${st.detail}`;
-      el.formLockBadge.className = 'badge badge-closed';
-      el.formLockBadge.textContent = 'Terkunci';
+      el.absensiScheduleBanner.textContent = `🔒 Tabel Terkunci (${st.label}): ${st.detail}`;
     }
 
-    // Lock / unlock form controls
-    el.memberSearch.disabled = !unlocked;
-    el.memberSelect.disabled = !unlocked;
-    el.absensiNote.disabled = !unlocked;
-    el.btnSubmitAbsen.disabled = !unlocked || state.isSubmitting;
-    el.absensiForm.querySelectorAll('input[name="status"]').forEach(r => {
-      r.disabled = !unlocked;
+    updateBrushUi(unlocked);
+
+    const savedMap = getSavedRecordMap(act.name, dateStr);
+    updateDirtyBar(unlocked, savedMap.size);
+
+    const search = (el.absensiTableSearch.value || '').trim().toLowerCase();
+    const filteredMembers = state.members.filter(m => {
+      if (!search) return true;
+      return (
+        m.nama.toLowerCase().includes(search) ||
+        String(m.niup).toLowerCase().includes(search) ||
+        String(m.kamar || '').toLowerCase().includes(search)
+      );
     });
 
-    // Monitoring table
-    el.monitoringSubtitle.textContent = `${act.name} — ${Sched.formatDateIndo(dateStr)}`;
-    const recordsMap = new Map();
-    state.attendance
-      .filter(r => r.tanggal === dateStr && r.kegiatan === act.name)
-      .forEach(r => recordsMap.set(String(r.niup), r));
-
-    el.monitoringCount.textContent = `${recordsMap.size}/${state.members.length} Tercatat`;
-
-    if (state.members.length === 0) {
-      el.monitoringTbody.innerHTML = '<tr><td colspan="4" class="text-center muted">Belum ada data pengurus.</td></tr>';
+    if (filteredMembers.length === 0) {
+      el.absensiTbody.innerHTML = '<tr><td colspan="9" class="text-center muted">Tidak ada pengurus yang cocok.</td></tr>';
       return;
     }
 
-    el.monitoringTbody.innerHTML = state.members.map(m => {
-      const rec = recordsMap.get(String(m.niup));
-      const badge = rec
-        ? `<span class="badge ${statusBadgeClass(rec.status)}">${escapeHtml(rec.status)}</span>`
-        : '<span class="badge badge-neutral">Belum Absen</span>';
+    el.absensiTbody.innerHTML = filteredMembers.map((m, idx) => {
+      const niup = String(m.niup);
+      const saved = savedMap.get(niup);
+      const draft = state.draftChanges.get(niup);
+      const isDirty = Boolean(draft);
+
+      const currentStatus = draft ? draft.status : (saved ? saved.status : '');
+      const currentNote = draft ? draft.keterangan : (saved ? (saved.keterangan || '') : '');
+
+      const dbBadge = saved
+        ? `<span class="badge ${statusBadgeClass(saved.status)}">${escapeHtml(saved.status)}</span>`
+        : '<span class="badge badge-neutral">Belum</span>';
+
+      const makeBtn = (statusVal, shortLabel) => `
+        <button
+          type="button"
+          class="hsia-btn ${currentStatus === statusVal ? 'selected' : ''}"
+          data-niup="${escapeHtml(niup)}"
+          data-status="${statusVal}"
+          ${!unlocked ? 'disabled' : ''}
+          title="${statusVal}"
+        >${shortLabel}</button>
+      `;
 
       return `
-        <tr>
+        <tr class="${isDirty ? 'is-dirty' : ''}" data-row-niup="${escapeHtml(niup)}">
+          <td>${escapeHtml(m.no || idx + 1)}</td>
           <td>
-            <div style="font-weight:600">${escapeHtml(m.nama)}</div>
-            <div class="text-sm muted">${escapeHtml(m.niup)}</div>
+            <div style="font-weight:700">${escapeHtml(m.nama)}</div>
+            <div class="text-sm muted">${escapeHtml(niup)}</div>
           </td>
           <td>${escapeHtml(m.kamar || '-')}</td>
-          <td>${badge}</td>
+          <td class="text-center">${makeBtn('Hadir', 'H')}</td>
+          <td class="text-center">${makeBtn('Sakit', 'S')}</td>
+          <td class="text-center">${makeBtn('Izin', 'I')}</td>
+          <td class="text-center">${makeBtn('Alfa', 'A')}</td>
           <td>
-            <button
-              type="button"
-              class="btn btn-sm btn-secondary js-pick-member"
-              data-niup="${escapeHtml(m.niup)}"
+            <input
+              type="text"
+              class="input-control note-input js-row-note"
+              data-niup="${escapeHtml(niup)}"
+              value="${escapeHtml(currentNote)}"
+              placeholder="Catatan..."
               ${!unlocked ? 'disabled' : ''}
-            >
-              ${rec ? 'Ubah' : 'Isi'}
-            </button>
+            />
           </td>
+          <td>${dbBadge}</td>
         </tr>
       `;
     }).join('');
 
-    el.monitoringTbody.querySelectorAll('.js-pick-member').forEach(btn => {
-      btn.addEventListener('click', () => {
-        selectMemberByNiup(btn.dataset.niup);
-        el.absensiForm.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    // Bind row & button events
+    el.absensiTbody.querySelectorAll('.hsia-btn').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        if (!unlocked) return;
+        const niup = btn.dataset.niup;
+        const status = btn.dataset.status;
+        setDraftForMember(niup, status, undefined, savedMap);
+        renderAbsensiView();
       });
     });
 
-    updateSelectedMemberInfo();
+    el.absensiTbody.querySelectorAll('tr[data-row-niup]').forEach(tr => {
+      tr.addEventListener('click', e => {
+        if (!unlocked || !state.activeBrush) return;
+        if (e.target.closest('input')) return;
+        const niup = tr.dataset.rowNiup;
+        setDraftForMember(niup, state.activeBrush, undefined, savedMap);
+        renderAbsensiView();
+      });
+    });
+
+    el.absensiTbody.querySelectorAll('.js-row-note').forEach(input => {
+      input.addEventListener('input', () => {
+        if (!unlocked) return;
+        const niup = input.dataset.niup;
+        setDraftForMember(niup, undefined, input.value, savedMap);
+        // Update row dirty highlight & save button without full re-render so input keeps focus
+        const row = input.closest('tr');
+        if (row) row.classList.toggle('is-dirty', state.draftChanges.has(niup));
+        updateDirtyBar(unlocked, savedMap.size);
+      });
+    });
   }
 
-  function selectMemberByNiup(niup) {
-    const member = state.members.find(m => String(m.niup) === String(niup));
-    if (!member) return;
-
-    el.memberSelect.value = member.niup;
-    el.memberSearch.value = member.nama;
-    el.memberDropdown.classList.add('hidden');
-    updateSelectedMemberInfo();
-
-    // Prefill jika sudah ada absen hari ini untuk kegiatan ini
+  function handleMarkAllHadir() {
     const act = getSelectedActivity();
     const dateStr = el.absensiDate.value || Sched.toDateString();
-    const existing = state.attendance.find(
-      r => r.tanggal === dateStr && r.kegiatan === act.name && String(r.niup) === String(member.niup)
-    );
+    const st = Sched.getActivityStatus(act, dateStr, new Date());
+    if (!st.canInput && !state.adminMode) return;
 
-    if (existing) {
-      const radio = el.absensiForm.querySelector(`input[name="status"][value="${existing.status}"]`);
-      if (radio) radio.checked = true;
-      el.absensiNote.value = existing.keterangan || '';
-    } else {
-      const radioHadir = el.absensiForm.querySelector('input[name="status"][value="Hadir"]');
-      if (radioHadir) radioHadir.checked = true;
-      el.absensiNote.value = '';
-    }
-  }
-
-  function updateSelectedMemberInfo() {
-    const niup = el.memberSelect.value;
-    const member = state.members.find(m => String(m.niup) === String(niup));
-    if (!member) {
-      el.selectedMemberInfo.classList.add('hidden');
-      el.selectedMemberInfo.innerHTML = '';
-      return;
-    }
-
-    el.selectedMemberInfo.classList.remove('hidden');
-    el.selectedMemberInfo.innerHTML = `
-      <strong>${escapeHtml(member.nama)}</strong> (NIUP: ${escapeHtml(member.niup)})<br />
-      <span class="muted">${escapeHtml(member.daerah || '-')} • Kamar ${escapeHtml(member.kamar || '-')}</span>
-    `;
-  }
-
-  function renderMemberDropdown(query) {
-    const q = query.trim().toLowerCase();
-    const filtered = state.members.filter(
-      m => m.nama.toLowerCase().includes(q) || String(m.niup).toLowerCase().includes(q)
-    );
-
-    if (filtered.length === 0) {
-      el.memberDropdown.innerHTML = '<div class="search-item muted">Pengurus tidak ditemukan</div>';
-      el.memberDropdown.classList.remove('hidden');
-      return;
-    }
-
-    el.memberDropdown.innerHTML = filtered.map(m => `
-      <div class="search-item" data-niup="${escapeHtml(m.niup)}">
-        <div><strong>${escapeHtml(m.nama)}</strong></div>
-        <div class="search-item-sub">NIUP: ${escapeHtml(m.niup)} • Kamar ${escapeHtml(m.kamar || '-')}</div>
-      </div>
-    `).join('');
-
-    el.memberDropdown.querySelectorAll('.search-item[data-niup]').forEach(item => {
-      item.addEventListener('click', () => {
-        selectMemberByNiup(item.dataset.niup);
-      });
+    const savedMap = getSavedRecordMap(act.name, dateStr);
+    const search = (el.absensiTableSearch.value || '').trim().toLowerCase();
+    const targetMembers = state.members.filter(m => {
+      if (!search) return true;
+      return (
+        m.nama.toLowerCase().includes(search) ||
+        String(m.niup).toLowerCase().includes(search) ||
+        String(m.kamar || '').toLowerCase().includes(search)
+      );
     });
 
-    el.memberDropdown.classList.remove('hidden');
+    targetMembers.forEach(m => {
+      setDraftForMember(String(m.niup), 'Hadir', undefined, savedMap);
+    });
+    renderAbsensiView();
+    showToast(`${targetMembers.length} pengurus ditandai Hadir (klik Simpan Absensi untuk menyimpan).`, 'info');
   }
 
-  async function handleSubmitAbsensi(e) {
-    e.preventDefault();
-    if (state.isSubmitting) return;
+  async function saveBatchChanges() {
+    if (state.isSubmitting || state.draftChanges.size === 0) return false;
 
     const act = getSelectedActivity();
     const dateStr = el.absensiDate.value || Sched.toDateString();
     const st = Sched.getActivityStatus(act, dateStr, new Date());
-
     if (!st.canInput && !state.adminMode) {
       showToast('Input terkunci di luar jam absen atau hari libur.', 'error');
-      return;
+      return false;
     }
 
-    const niup = el.memberSelect.value;
-    const member = state.members.find(m => String(m.niup) === String(niup));
-    if (!member) {
-      showToast('Silakan pilih pengurus terlebih dahulu.', 'error');
-      return;
-    }
+    const records = [];
+    state.draftChanges.forEach((draft, niup) => {
+      const member = state.members.find(m => String(m.niup) === String(niup));
+      if (!member) return;
+      records.push({
+        tanggal: dateStr,
+        niup: member.niup,
+        nama: member.nama,
+        daerah: member.daerah,
+        kamar: member.kamar,
+        kegiatan: act.name,
+        status: draft.status,
+        keterangan: draft.keterangan || '',
+        modeOverride: !st.canInput && state.adminMode
+      });
+    });
 
-    const statusRadio = el.absensiForm.querySelector('input[name="status"]:checked');
-    const status = statusRadio ? statusRadio.value : 'Hadir';
-    const keterangan = el.absensiNote.value.trim();
-
-    const payload = {
-      tanggal: dateStr,
-      niup: member.niup,
-      nama: member.nama,
-      daerah: member.daerah,
-      kamar: member.kamar,
-      kegiatan: act.name,
-      status,
-      keterangan,
-      modeOverride: !st.canInput && state.adminMode
-    };
+    if (records.length === 0) return false;
 
     state.isSubmitting = true;
-    el.btnSubmitAbsen.disabled = true;
-    el.btnSubmitAbsen.textContent = 'Menyimpan...';
+    renderAbsensiView();
 
     try {
-      const res = await API.submitAttendance(payload);
-      const saved = res.record;
-      const idx = state.attendance.findIndex(r => r.id === saved.id);
-      if (idx !== -1) {
-        state.attendance[idx] = saved;
-      } else {
-        state.attendance.push(saved);
-      }
+      const res = await API.submitAttendanceBatch(records);
+      (res.records || []).forEach(saved => {
+        const idx = state.attendance.findIndex(r => r.id === saved.id);
+        if (idx !== -1) {
+          state.attendance[idx] = saved;
+        } else {
+          state.attendance.push(saved);
+        }
+      });
 
+      state.draftChanges.clear();
       showToast(
-        `${res.updated ? 'Diperbarui' : 'Tersimpan'}: ${member.nama} (${status})${res.demo ? ' [Lokal]' : ''}`,
+        `${res.savedCount || records.length} absensi berhasil disimpan${res.demo ? ' [Lokal]' : ' ke Google Sheet'}.`,
         'success'
       );
 
-      el.memberSelect.value = '';
-      el.memberSearch.value = '';
-      el.absensiNote.value = '';
-      updateSelectedMemberInfo();
+      // Sinkronkan ulang data terbaru dari server agar input user lain ikut terbaca (anti-bentrok)
+      if (!res.demo) {
+        try {
+          const fresh = await API.fetchAllData();
+          state.attendance = fresh.attendance || state.attendance;
+        } catch {
+          // Abaikan jika refresh ringan gagal; data lokal sudah terupdate
+        }
+      }
+
       renderAbsensiView();
       renderDashboard();
+      renderRekapView();
+      return true;
     } catch (err) {
       showToast(`Gagal menyimpan: ${err.message}`, 'error');
+      return false;
     } finally {
       state.isSubmitting = false;
-      el.btnSubmitAbsen.textContent = 'Simpan Absensi';
       renderAbsensiView();
     }
   }
@@ -651,8 +762,19 @@
   }
 
   // ========================
-  // MODAL SETTINGS
+  // MODALS (ADMIN PASSWORD & SETTINGS)
   // ========================
+  function openAdminModal() {
+    el.inputAdminPassword.value = '';
+    el.adminPassError.classList.add('hidden');
+    el.modalAdminPass.classList.remove('hidden');
+    setTimeout(() => el.inputAdminPassword.focus(), 50);
+  }
+
+  function closeAdminModal() {
+    el.modalAdminPass.classList.add('hidden');
+  }
+
   function openSettingsModal() {
     el.inputGasUrl.value = API.getScriptUrl();
     el.modalSettings.classList.remove('hidden');
@@ -666,51 +788,165 @@
   // EVENT LISTENERS & INIT
   // ========================
   function bindEvents() {
+    // Navigasi dengan Unsaved Guard
     el.navBtns.forEach(btn => {
-      btn.addEventListener('click', () => switchView(btn.dataset.view));
+      btn.addEventListener('click', () => {
+        const targetView = btn.dataset.view;
+        if (targetView === state.currentView) return;
+        runWithUnsavedGuard(() => {
+          state.draftChanges.clear();
+          state.activeBrush = null;
+          switchViewDirect(targetView);
+        });
+      });
     });
 
-    el.btnRefresh.addEventListener('click', () => loadData(true));
+    el.btnRefresh.addEventListener('click', () => {
+      runWithUnsavedGuard(() => {
+        state.draftChanges.clear();
+        loadData(true);
+      });
+    });
+
     el.btnQuickAbsen.addEventListener('click', () => {
-      const active = Sched.getActiveActivity(ACTIVITIES);
-      if (active) el.absensiActivity.value = active.id;
-      el.absensiDate.value = Sched.toDateString();
-      switchView('absensi');
+      runWithUnsavedGuard(() => {
+        const active = Sched.getActiveActivity(ACTIVITIES);
+        if (active) el.absensiActivity.value = active.id;
+        el.absensiDate.value = Sched.toDateString();
+        state.prevActivityId = el.absensiActivity.value;
+        state.prevDate = el.absensiDate.value;
+        state.draftChanges.clear();
+        switchViewDirect('absensi');
+      });
     });
 
+    // Mode Admin dengan Password BikTren2026
     el.toggleAdminMode.addEventListener('change', () => {
-      state.adminMode = el.toggleAdminMode.checked;
-      renderAbsensiView();
-    });
-
-    el.absensiActivity.addEventListener('change', renderAbsensiView);
-    el.absensiDate.addEventListener('change', renderAbsensiView);
-
-    el.memberSearch.addEventListener('focus', () => renderMemberDropdown(el.memberSearch.value));
-    el.memberSearch.addEventListener('input', () => renderMemberDropdown(el.memberSearch.value));
-    document.addEventListener('click', e => {
-      if (!e.target.closest('.searchable-select')) {
-        el.memberDropdown.classList.add('hidden');
+      if (!el.toggleAdminMode.checked) {
+        state.adminMode = false;
+        renderAbsensiView();
+        showToast('Mode Admin dinonaktifkan.', 'info');
+        return;
       }
+
+      if (sessionStorage.getItem(ADMIN_SESSION_KEY) === '1') {
+        state.adminMode = true;
+        renderAbsensiView();
+        showToast('Mode Admin aktif.', 'info');
+        return;
+      }
+
+      // Belum terverifikasi -> tahan toggle tetap OFF dan buka modal password
+      el.toggleAdminMode.checked = false;
+      openAdminModal();
     });
 
-    el.memberSelect.addEventListener('change', () => {
-      if (el.memberSelect.value) {
-        selectMemberByNiup(el.memberSelect.value);
+    el.formAdminPass.addEventListener('submit', e => {
+      e.preventDefault();
+      const entered = el.inputAdminPassword.value;
+      if (entered === ADMIN_PASSWORD) {
+        sessionStorage.setItem(ADMIN_SESSION_KEY, '1');
+        state.adminMode = true;
+        el.toggleAdminMode.checked = true;
+        closeAdminModal();
+        renderAbsensiView();
+        showToast('Mode Admin berhasil diaktifkan.', 'success');
       } else {
-        el.memberSearch.value = '';
-        updateSelectedMemberInfo();
+        el.adminPassError.textContent = 'Password salah. Silakan coba lagi.';
+        el.adminPassError.classList.remove('hidden');
+        el.inputAdminPassword.select();
       }
     });
 
-    el.absensiForm.addEventListener('submit', handleSubmitAbsensi);
+    [el.btnAdminClose, el.btnAdminCancel].forEach(btn => {
+      btn.addEventListener('click', closeAdminModal);
+    });
 
+    // Ganti kegiatan & tanggal dengan Unsaved Guard
+    el.absensiActivity.addEventListener('change', () => {
+      const nextAct = el.absensiActivity.value;
+      const prevAct = state.prevActivityId;
+      runWithUnsavedGuard(
+        () => {
+          state.prevActivityId = nextAct;
+          state.draftChanges.clear();
+          state.activeBrush = null;
+          renderAbsensiView();
+        },
+        () => {
+          el.absensiActivity.value = prevAct;
+        }
+      );
+    });
+
+    el.absensiDate.addEventListener('change', () => {
+      const nextDate = el.absensiDate.value;
+      const prevDate = state.prevDate;
+      runWithUnsavedGuard(
+        () => {
+          state.prevDate = nextDate;
+          state.draftChanges.clear();
+          state.activeBrush = null;
+          renderAbsensiView();
+        },
+        () => {
+          el.absensiDate.value = prevDate;
+        }
+      );
+    });
+
+    el.absensiTableSearch.addEventListener('input', renderAbsensiView);
+
+    // Toolbar Aksi Cepat & Kuas
+    el.btnMarkAllHadir.addEventListener('click', handleMarkAllHadir);
+
+    el.brushBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const brush = btn.dataset.brush;
+        state.activeBrush = state.activeBrush === brush ? null : brush;
+        renderAbsensiView();
+      });
+    });
+
+    el.btnSaveBatch.addEventListener('click', saveBatchChanges);
+
+    // Modal Unsaved Changes Actions
+    [el.btnUnsavedClose, el.btnUnsavedCancel].forEach(btn => {
+      btn.addEventListener('click', () => closeUnsavedModal(true));
+    });
+
+    el.btnUnsavedDiscard.addEventListener('click', () => {
+      const action = state.pendingAction;
+      state.draftChanges.clear();
+      closeUnsavedModal(false);
+      if (typeof action === 'function') action();
+    });
+
+    el.btnUnsavedSave.addEventListener('click', async () => {
+      const action = state.pendingAction;
+      const ok = await saveBatchChanges();
+      if (ok) {
+        closeUnsavedModal(false);
+        if (typeof action === 'function') action();
+      }
+    });
+
+    // Peringatan tutup tab jika ada perubahan belum disimpan
+    window.addEventListener('beforeunload', e => {
+      if (state.draftChanges.size > 0) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    });
+
+    // Rekapitulasi
     [el.rekapStart, el.rekapEnd, el.rekapActivity].forEach(input => {
       input.addEventListener('change', renderRekapView);
     });
     el.rekapSearch.addEventListener('input', renderRekapView);
     el.btnExportCsv.addEventListener('click', exportRekapCsv);
 
+    // Settings
     el.btnOpenSettings.addEventListener('click', openSettingsModal);
     el.btnBannerSetup.addEventListener('click', openSettingsModal);
     el.btnCloseSettings.addEventListener('click', closeSettingsModal);
