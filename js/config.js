@@ -13,8 +13,11 @@ window.APP_CONFIG = {
   // Isi dengan URL Web App dari Google Apps Script (contoh: https://script.google.com/macros/s/XXXX/exec)
   APPS_SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbwtvdePP4_eKegOiNtCV_CLbqCHVKOKkNESJEJ1P0PamCgAayfyz0q3WO0dFawBFVTyKA/exec',
 
-  // Password untuk mengaktifkan Mode Admin / Override
-  ADMIN_PASSWORD: 'BikTren2026',
+  // Daftar akun login aplikasi
+  USERS: [
+    { username: 'admin', password: 'BikTren2026', role: 'admin', label: 'Admin' },
+    { username: 'absensi', password: 'absensi123', role: 'operator', label: 'Petugas Absensi' }
+  ],
 
   // Daftar kegiatan harian & jadwalnya
   // Hari JS getDay(): 0=Minggu, 1=Senin, 2=Selasa, 3=Rabu, 4=Kamis, 5=Jumat, 6=Sabtu

@@ -10,7 +10,47 @@
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <!-- Login Screen -->
+  <div class="login-screen" id="login-screen">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="brand-icon" aria-hidden="true">📋</div>
+        <div>
+          <h1 class="brand-title">Absensi Pengurus</h1>
+          <p class="brand-subtitle">Wilayah Syekh Jumadil Kubro (01)</p>
+        </div>
+      </div>
+
+      <form id="login-form" autocomplete="on">
+        <div class="form-group">
+          <label for="login-username">Username</label>
+          <input
+            type="text"
+            id="login-username"
+            class="input-control"
+            placeholder="Masukkan username..."
+            required
+            autocomplete="username"
+          />
+        </div>
+        <div class="form-group">
+          <label for="login-password">Password</label>
+          <input
+            type="password"
+            id="login-password"
+            class="input-control"
+            placeholder="Masukkan password..."
+            required
+            autocomplete="current-password"
+          />
+        </div>
+        <p class="text-sm hidden" id="login-error" style="color: var(--danger); font-weight: 600; margin-bottom: 0.75rem;"></p>
+        <button type="submit" class="btn btn-primary btn-block">Masuk</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="app-shell hidden" id="app-shell">
     <!-- Top Header -->
     <header class="topbar">
       <div class="topbar-inner">
@@ -33,6 +73,10 @@
           </button>
           <button type="button" class="btn btn-ghost btn-icon" id="btn-refresh" title="Muat ulang data dari Google Sheet">
             ↻
+          </button>
+          <span class="user-pill" id="user-badge">👤 -</span>
+          <button type="button" class="btn btn-sm btn-secondary" id="btn-logout" title="Keluar dari aplikasi">
+            Keluar
           </button>
         </div>
       </div>
@@ -98,10 +142,10 @@
             <h2>Input Absensi Pengurus</h2>
             <p class="muted">Pilih status H / S / I / A pada tabel atau gunakan tombol Kuas untuk pengisian cepat</p>
           </div>
-          <label class="admin-toggle" title="Aktifkan untuk input susulan di luar jam atau hari libur (perlu password)">
+          <label class="admin-toggle hidden" id="admin-toggle-wrap" title="Aktifkan untuk input susulan di luar jam atau hari libur">
             <input type="checkbox" id="toggle-admin-mode" />
             <span class="toggle-slider"></span>
-            <span class="toggle-text">🔒 Mode Admin / Override</span>
+            <span class="toggle-text">🔓 Mode Admin / Override</span>
           </label>
         </div>
 
@@ -274,38 +318,6 @@
         <button type="button" class="btn btn-secondary" id="btn-unsaved-discard">Lanjutkan Tanpa Simpan</button>
         <button type="button" class="btn btn-primary" id="btn-unsaved-save">Simpan &amp; Lanjutkan</button>
       </div>
-    </div>
-  </div>
-
-  <!-- Modal Password Mode Admin -->
-  <div class="modal-backdrop hidden" id="modal-admin-pass">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3>🔐 Verifikasi Mode Admin</h3>
-        <button type="button" class="btn btn-ghost btn-icon" id="btn-admin-close">✕</button>
-      </div>
-      <form id="form-admin-pass">
-        <div class="modal-body">
-          <p class="muted text-sm">
-            Masukkan password Admin untuk membuka akses input susulan di luar jadwal atau hari libur.
-          </p>
-          <div class="form-group mt-3">
-            <label for="input-admin-password">Password Mode Admin</label>
-            <input
-              type="password"
-              id="input-admin-password"
-              class="input-control"
-              placeholder="Masukkan password..."
-              required
-            />
-          </div>
-          <p class="text-sm hidden" id="admin-pass-error" style="color: var(--danger); font-weight: 600;"></p>
-        </div>
-        <div class="modal-footer">
-          <button type="button" class="btn btn-ghost" id="btn-admin-cancel">Batal</button>
-          <button type="submit" class="btn btn-warning">Aktifkan Mode Admin</button>
-        </div>
-      </form>
     </div>
   </div>
 

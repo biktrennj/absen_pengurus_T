@@ -8,12 +8,13 @@
  */
 
 (() => {
-  const { ACTIVITIES, STATUS_OPTIONS, ADMIN_PASSWORD } = window.APP_CONFIG;
+  const { ACTIVITIES, STATUS_OPTIONS, USERS } = window.APP_CONFIG;
   const Sched = window.ScheduleHelper;
   const API = window.AttendanceAPI;
-  const ADMIN_SESSION_KEY = 'absensi_admin_unlocked';
+  const AUTH_SESSION_KEY = 'absensi_auth_user';
 
   const state = {
+    currentUser: null, // { username, role, label }
     mode: 'demo',
     members: [],
     attendance: [],
@@ -29,6 +30,15 @@
 
   // DOM Elements
   const el = {
+    loginScreen: document.getElementById('login-screen'),
+    loginForm: document.getElementById('login-form'),
+    loginUsername: document.getElementById('login-username'),
+    loginPassword: document.getElementById('login-password'),
+    loginError: document.getElementById('login-error'),
+    appShell: document.getElementById('app-shell'),
+    userBadge: document.getElementById('user-badge'),
+    btnLogout: document.getElementById('btn-logout'),
+
     liveDate: document.getElementById('live-date'),
     liveClock: document.getElementById('live-clock'),
     connDot: document.getElementById('conn-dot'),
@@ -52,6 +62,7 @@
     dashboardActivities: document.getElementById('dashboard-activities'),
 
     // Absensi Tabel
+    adminToggleWrap: document.getElementById('admin-toggle-wrap'),
     toggleAdminMode: document.getElementById('toggle-admin-mode'),
     absensiActivity: document.getElementById('absensi-activity'),
     absensiDate: document.getElementById('absensi-date'),
@@ -82,14 +93,6 @@
     btnUnsavedCancel: document.getElementById('btn-unsaved-cancel'),
     btnUnsavedDiscard: document.getElementById('btn-unsaved-discard'),
     btnUnsavedSave: document.getElementById('btn-unsaved-save'),
-
-    // Modal Admin Password
-    modalAdminPass: document.getElementById('modal-admin-pass'),
-    formAdminPass: document.getElementById('form-admin-pass'),
-    inputAdminPassword: document.getElementById('input-admin-password'),
-    adminPassError: document.getElementById('admin-pass-error'),
-    btnAdminClose: document.getElementById('btn-admin-close'),
-    btnAdminCancel: document.getElementById('btn-admin-cancel'),
 
     // Modal Settings
     modalSettings: document.getElementById('modal-settings'),
@@ -761,15 +764,32 @@
   // ========================
   // MODALS (ADMIN PASSWORD & SETTINGS)
   // ========================
-  function openAdminModal() {
-    el.inputAdminPassword.value = '';
-    el.adminPassError.classList.add('hidden');
-    el.modalAdminPass.classList.remove('hidden');
-    setTimeout(() => el.inputAdminPassword.focus(), 50);
-  }
+  function applyUserSession(user) {
+    state.currentUser = user;
+    if (!user) {
+      sessionStorage.removeItem(AUTH_SESSION_KEY);
+      state.adminMode = false;
+      el.toggleAdminMode.checked = false;
+      el.appShell.classList.add('hidden');
+      el.loginScreen.classList.remove('hidden');
+      el.loginUsername.value = '';
+      el.loginPassword.value = '';
+      el.loginError.classList.add('hidden');
+      setTimeout(() => el.loginUsername.focus(), 50);
+      return;
+    }
 
-  function closeAdminModal() {
-    el.modalAdminPass.classList.add('hidden');
+    sessionStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(user));
+    el.loginScreen.classList.add('hidden');
+    el.appShell.classList.remove('hidden');
+    el.userBadge.textContent = `👤 ${user.username} (${user.label})`;
+
+    const isAdmin = user.role === 'admin';
+    el.adminToggleWrap.classList.toggle('hidden', !isAdmin);
+    state.adminMode = isAdmin;
+    el.toggleAdminMode.checked = isAdmin;
+
+    loadData(false);
   }
 
   function openSettingsModal() {
@@ -816,46 +836,40 @@
       });
     });
 
-    // Mode Admin dengan Password BikTren2026
-    el.toggleAdminMode.addEventListener('change', () => {
-      if (!el.toggleAdminMode.checked) {
-        state.adminMode = false;
-        renderAbsensiView();
-        showToast('Mode Admin dinonaktifkan.', 'info');
-        return;
-      }
-
-      if (sessionStorage.getItem(ADMIN_SESSION_KEY) === '1') {
-        state.adminMode = true;
-        renderAbsensiView();
-        showToast('Mode Admin aktif.', 'info');
-        return;
-      }
-
-      // Belum terverifikasi -> tahan toggle tetap OFF dan buka modal password
-      el.toggleAdminMode.checked = false;
-      openAdminModal();
-    });
-
-    el.formAdminPass.addEventListener('submit', e => {
+    // Login & Logout
+    el.loginForm.addEventListener('submit', e => {
       e.preventDefault();
-      const entered = el.inputAdminPassword.value;
-      if (entered === ADMIN_PASSWORD) {
-        sessionStorage.setItem(ADMIN_SESSION_KEY, '1');
-        state.adminMode = true;
-        el.toggleAdminMode.checked = true;
-        closeAdminModal();
-        renderAbsensiView();
-        showToast('Mode Admin berhasil diaktifkan.', 'success');
-      } else {
-        el.adminPassError.textContent = 'Password salah. Silakan coba lagi.';
-        el.adminPassError.classList.remove('hidden');
-        el.inputAdminPassword.select();
+      const uname = el.loginUsername.value.trim();
+      const pwd = el.loginPassword.value;
+      const found = (USERS || []).find(u => u.username === uname && u.password === pwd);
+      if (!found) {
+        el.loginError.textContent = 'Username atau password salah.';
+        el.loginError.classList.remove('hidden');
+        return;
       }
+      el.loginError.classList.add('hidden');
+      applyUserSession({ username: found.username, role: found.role, label: found.label });
+      showToast(`Selamat datang, ${found.label}!`, 'success');
     });
 
-    [el.btnAdminClose, el.btnAdminCancel].forEach(btn => {
-      btn.addEventListener('click', closeAdminModal);
+    el.btnLogout.addEventListener('click', () => {
+      runWithUnsavedGuard(() => {
+        state.draftChanges.clear();
+        applyUserSession(null);
+        showToast('Anda telah keluar.', 'info');
+      });
+    });
+
+    // Mode Admin (khusus user role admin)
+    el.toggleAdminMode.addEventListener('change', () => {
+      if (!state.currentUser || state.currentUser.role !== 'admin') {
+        el.toggleAdminMode.checked = false;
+        state.adminMode = false;
+        return;
+      }
+      state.adminMode = el.toggleAdminMode.checked;
+      renderAbsensiView();
+      showToast(state.adminMode ? 'Mode Admin aktif.' : 'Mode Admin dimatikan (mengikuti jadwal).', 'info');
     });
 
     // Ganti kegiatan & tanggal dengan Unsaved Guard
@@ -959,7 +973,15 @@
     bindEvents();
     updateClock();
     setInterval(updateClock, 1000);
-    loadData(false);
+
+    let savedUser = null;
+    try {
+      const raw = sessionStorage.getItem(AUTH_SESSION_KEY);
+      if (raw) savedUser = JSON.parse(raw);
+    } catch {
+      savedUser = null;
+    }
+    applyUserSession(savedUser);
   }
 
   document.addEventListener('DOMContentLoaded', init);
